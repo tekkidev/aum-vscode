@@ -1,0 +1,271 @@
+{
+  "name": "agent-usage-meter",
+  "displayName": "Agent Usage Meter",
+  "description": "Explore coding-agent activity, tool calls, token usage and latency. Local monitoring for OpenAI Codex, GitHub Copilot and Claude Code.",
+  "version": "0.1.1",
+  "publisher": "vadikus",
+  "private": true,
+  "author": {
+    "name": "Vadim Bakhrenkov",
+    "url": "https://vadim.dev"
+  },
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "AI",
+    "Visualization"
+  ],
+  "keywords": [
+    "agent",
+    "tokens",
+    "usage",
+    "telemetry",
+    "codex",
+    "openai",
+    "github",
+    "copilot",
+    "latency",
+    "local",
+    "claude",
+    "ai",
+    "dashboard",
+    "monitoring",
+    "opentelemetry",
+    "claude-code"
+  ],
+  "main": "dist/extension.cjs",
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "%workspaceTrust.description%"
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "agent-usage-meter.open",
+        "title": "%command.open%"
+      },
+      {
+        "command": "agent-usage-meter.start",
+        "title": "%command.start%"
+      },
+      {
+        "command": "agent-usage-meter.stop",
+        "title": "%command.stop%"
+      },
+      {
+        "command": "agent-usage-meter.setup",
+        "title": "%command.setup%"
+      },
+      {
+        "command": "agent-usage-meter.clear",
+        "title": "%command.clear%"
+      },
+      {
+        "command": "agent-usage-meter.assistant-setup",
+        "title": "%command.assistant-setup%"
+      },
+      {
+        "command": "agent-usage-meter.settings",
+        "title": "%command.settings%"
+      }
+    ],
+    "configuration": {
+      "title": "Agent Usage Meter",
+      "properties": {
+        "agent-usage-meter.port": {
+          "type": "integer",
+          "default": 4819,
+          "minimum": 1024,
+          "maximum": 65535,
+          "scope": "machine",
+          "restricted": true,
+          "description": "%setting.port%"
+        },
+        "agent-usage-meter.latencyWarningMs": {
+          "type": "integer",
+          "default": 5000,
+          "minimum": 0,
+          "maximum": 86400000,
+          "scope": "window",
+          "description": "%setting.latencyWarningMs%"
+        },
+        "agent-usage-meter.theme": {
+          "type": "string",
+          "enum": [
+            "system",
+            "dark",
+            "light"
+          ],
+          "default": "system",
+          "description": "%setting.theme%",
+          "enumDescriptions": [
+            "%theme.option.0%",
+            "%theme.option.1%",
+            "%theme.option.2%"
+          ]
+        },
+        "agent-usage-meter.language": {
+          "type": "string",
+          "enum": [
+            "system",
+            "en",
+            "it",
+            "el",
+            "cs",
+            "hu",
+            "es",
+            "fr",
+            "de",
+            "pt-BR",
+            "pl",
+            "sv",
+            "nb",
+            "da",
+            "ja",
+            "ko",
+            "zh-CN"
+          ],
+          "default": "system",
+          "description": "%setting.language%"
+        },
+        "agent-usage-meter.retentionDays": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            7,
+            30
+          ],
+          "default": 0,
+          "scope": "machine",
+          "restricted": true,
+          "description": "%setting.retentionDays%",
+          "enumDescriptions": [
+            "%retentionDays.option.0%",
+            "%retentionDays.option.1%",
+            "%retentionDays.option.2%",
+            "%retentionDays.option.3%"
+          ]
+        },
+        "agent-usage-meter.maxEvents": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 20000,
+          "default": 5000,
+          "scope": "machine",
+          "description": "%setting.maxEvents%"
+        },
+        "agent-usage-meter.chartMinutes": {
+          "type": "integer",
+          "enum": [
+            15,
+            30,
+            60
+          ],
+          "default": 15,
+          "description": "%setting.chartMinutes%"
+        },
+        "agent-usage-meter.defaultSource": {
+          "type": "string",
+          "enum": [
+            "all",
+            "codex",
+            "copilot",
+            "claude"
+          ],
+          "default": "all",
+          "description": "%setting.defaultSource%",
+          "enumDescriptions": [
+            "%defaultSource.option.0%",
+            "%defaultSource.option.1%",
+            "%defaultSource.option.2%",
+            "%defaultSource.option.3%"
+          ]
+        },
+        "agent-usage-meter.exportFormat": {
+          "type": "string",
+          "enum": [
+            "json",
+            "csv",
+            "sqlite"
+          ],
+          "default": "json",
+          "description": "%setting.exportFormat%"
+        },
+        "agent-usage-meter.claudePort": {
+          "type": "integer",
+          "default": 4821,
+          "minimum": 1024,
+          "maximum": 65535,
+          "scope": "machine",
+          "restricted": true,
+          "description": "%setting.claudePort%"
+        },
+        "agent-usage-meter.timeFormat": {
+          "type": "string",
+          "enum": [
+            "system",
+            "12h",
+            "24h"
+          ],
+          "default": "system",
+          "description": "%setting.timeFormat%",
+          "enumDescriptions": [
+            "%timeFormat.option.0%",
+            "%timeFormat.option.1%",
+            "%timeFormat.option.2%"
+          ]
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "compile": "tsc && node scripts/build.cjs",
+    "test": "npm run compile && node --test test/*.test.cjs",
+    "test:ui": "npm run compile && node test/browser.cjs",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run compile",
+    "test:editor": "node test/vscode-live.cjs",
+    "lint": "eslint media/dashboard.js scripts test eslint.config.mjs --max-warnings=0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "4.1.1",
+    "bootstrap-icons": "1.13.2",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "playwright-core": "1.66.0",
+    "sql.js": "1.17.0",
+    "toml-eslint-parser": "1.0.3",
+    "typescript": "7.0.2"
+  },
+  "overrides": {
+    "@vscode/vsce@4.1.1": {
+      "minimatch": "11.0.12"
+    }
+  },
+  "icon": "media/icon.png",
+  "l10n": "./media/locales",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tekkidev/aum-vscode.git"
+  },
+  "homepage": "https://aum.vadim.dev",
+  "bugs": {
+    "url": "https://github.com/tekkidev/aum-vscode/issues"
+  }
+}

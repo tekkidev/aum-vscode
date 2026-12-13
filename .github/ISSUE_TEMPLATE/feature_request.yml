@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Vadim Bakhrenkov
+# SPDX-License-Identifier: MIT
+name: Feature request
+description: Suggest an improvement to Agent Usage Meter.
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Use synthetic examples and omit private usage data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Describe the workflow and what is missing.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Include alternatives if useful.
+    validations:
+      required: true

@@ -1,0 +1,66 @@
+# Copyright (c) 2026 Vadim Bakhrenkov
+# SPDX-License-Identifier: MIT
+name: Release extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and test without publishing to Marketplace
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketplace-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'tekkidev/aum-vscode' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/verify.yaml
+
+  publish:
+    needs: build
+    if: >-
+      !inputs.dry_run &&
+      github.repository == 'tekkidev/aum-vscode' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=vadikus.agent-usage-meter
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install pinned publishing tools
+        run: npm ci --ignore-scripts --no-fund
+      - name: Download this run's tested VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-usage-meter-vsix
+          path: ${{ runner.temp }}/marketplace
+      - name: Verify packaged identity and contents
+        run: node scripts/verify-vsix.cjs "$RUNNER_TEMP/marketplace/agent-usage-meter.vsix"
+      - name: Publish tested VSIX with Trusted Publishing
+        run: npx --no-install vsce publish --oidc --packagePath "$RUNNER_TEMP/marketplace/agent-usage-meter.vsix"

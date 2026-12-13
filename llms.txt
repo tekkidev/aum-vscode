@@ -1,0 +1,26 @@
+# Agent Usage Meter
+
+> A VS Code extension for local coding-agent activity monitoring. Compare tool
+> calls, reported token usage, latency and supported telemetry from OpenAI Codex,
+> GitHub Copilot and Claude Code.
+
+Requires VS Code 1.100 or later. Collection runs on the local VS Code UI host.
+The optional Codex target hook needs Node.js 20 or later and explicit hook trust.
+Target names and URL domains are opt-in; prompts, responses and file contents are not retained. Missing
+measurements remain unknown. The extension ID is `vadikus.agent-usage-meter`;
+the source repository is `tekkidev/aum-vscode`.
+
+## Extension documentation
+
+- [User guide](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/README.md): Installation, features, history, privacy and support.
+- [Contributor guide](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/CONTRIBUTING.md): Build, lint and type checks, synthetic tests, editor debugging and VSIX packaging.
+- [Security policy](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/SECURITY.md): Vulnerability reporting and the extension's security boundaries.
+- [Changelog](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/CHANGELOG.md): User-visible changes.
+- [Manifest](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/package.json): Commands, settings, capabilities and package metadata.
+
+## Optional
+
+- [Documentation site](https://aum.vadim.dev/): Product documentation.
+- [License](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/LICENSE): Copyright and MIT license terms.
+- [Third-party notices](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/ThirdPartyNotices.md): Bundled dependencies, Bootstrap Icons and their licenses.
+- [Issue tracker](https://github.com/tekkidev/aum-vscode/issues/new/choose): Bug reports and feature requests.

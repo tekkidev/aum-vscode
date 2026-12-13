@@ -1,0 +1,423 @@
+// Copyright (c) 2026 Vadim Bakhrenkov
+// SPDX-License-Identifier: MIT
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { mkdtemp, mkdir, writeFile, readFile, appendFile, rm, readdir } = require('node:fs/promises');
+const { createServer } = require('node:net');
+const { dirname, join, resolve } = require('node:path');
+const { tmpdir } = require('node:os');
+const { setTimeout: delay } = require('node:timers/promises');
+const { chromium } = require('playwright-core');
+const { envelope, log } = require('./fixtures.cjs');
+const { closeEditor } = require('./editor-lifecycle.cjs');
+
+async function freePort() {
+    const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
+}
+async function main() {
+    const directory = await mkdtemp(join(tmpdir(), 'agent-usage-meter-editor-'));
+    const profile = join(directory, 'profile'); const workspace = join(directory, 'workspace');
+    await mkdir(join(profile, 'User'), { recursive: true }); await mkdir(workspace);
+    const port = await freePort(); let claudePort = await freePort(); while (claudePort === port) claudePort = await freePort(); const debugPort = await freePort();
+    await writeFile(join(profile, 'User', 'settings.json'), JSON.stringify({
+        'telemetry.telemetryLevel': 'off', 'window.dialogStyle': 'custom', 'update.mode': 'none', 'extensions.autoUpdate': false,
+        'extensions.autoCheckUpdates': false, 'chat.mcp.discovery.enabled': false, 'chat.disableAIFeatures': true,
+        'agent-usage-meter.port': port, 'agent-usage-meter.claudePort': claudePort,
+    }));
+    // Register only synthetic settings: no real assistant extension or account is loaded.
+    const fixture = join(directory, 'extensions', 'synthetic.assistant-settings'); await mkdir(fixture, { recursive: true });
+    const properties = Object.fromEntries(['enabled', 'exporterType', 'outfile', 'captureContent', 'captureIdentity'].map(field =>
+        ['github.copilot.chat.otel.' + field, { type: ['enabled', 'captureContent', 'captureIdentity'].includes(field) ? 'boolean' : 'string', default: ['enabled', 'captureContent', 'captureIdentity'].includes(field) ? false : '' }]));
+    await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: 'assistant-settings', publisher: 'synthetic', version: '0.0.0', engines: { vscode: '*' }, contributes: { configuration: { properties } } }));
+    const config = join(directory, 'config.toml');
+    const original = '# synthetic configuration\nmodel = "synthetic-model"\n'; await writeFile(config, original);
+    const child = spawn(process.env.VSCODE_EXECUTABLE || 'code', ['--no-sandbox', '--disable-gpu', process.env.DISPLAY ? '--ozone-platform=x11' : '--ozone-platform=headless',
+        // Keep synthetic backups in memory and never unlock the user's keyring.
+        '--password-store=basic', '--use-inmemory-secretstorage', '--disable-extension=vscode.github-authentication', '--disable-extension=vscode.microsoft-authentication',
+        '--user-data-dir', profile, '--extensions-dir', join(directory, 'extensions'),
+        '--extensionDevelopmentPath=' + (process.env.AGENT_USAGE_METER_TEST_EXTENSION || resolve(__dirname, '..')),
+        '--remote-debugging-port=' + debugPort, '--remote-debugging-address=127.0.0.1',
+        '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-telemetry', '--disable-updates', '--wait', workspace],
+        { stdio: 'ignore', env: { ...process.env, OTEL_SDK_DISABLED: 'true', OTEL_PROPAGATORS: 'none', CODEX_HOME: directory } });
+    let browser; let passed = false;
+    try {
+        for (let i = 0; i < 300; i++) {
+            if (child.exitCode !== null) { throw new Error('Isolated VS Code exited before the test connected.'); }
+            try { if ((await fetch(`http://127.0.0.1:${debugPort}/json/version`)).ok) { break; } } catch { /* Wait for this isolated editor only. */ }
+            if (i === 299) { throw new Error('Isolated VS Code debugging endpoint did not start.'); } await delay(100);
+        }
+        browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+        let page;
+        for (let i = 0; i < 300; i++) {
+            page = browser.contexts()[0]?.pages()[0];
+            if (page) break;
+            if (child.exitCode !== null) throw new Error('Isolated VS Code exited before opening its window.');
+            await delay(100);
+        }
+        if (!page) throw new Error('The isolated editor window did not open.');
+        await page.setViewportSize({ width: 1440, height: 1100 }); await page.locator('.monaco-workbench').waitFor({ timeout: 30000 });
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P');
+        const input = page.locator('.quick-input-widget input').first();
+        const command = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Agent Usage Meter: Open Dashboard' }).first();
+        // A fresh profile can finish registering extension commands after the palette opens.
+        for (let i = 0; i < 100; i++) {
+            await input.fill('>'); await input.fill('>Agent Usage Meter: Open Dashboard');
+            await delay(200);
+            if (await command.count()) { break; }
+        }
+        await command.click({ timeout: 10000 });
+        let dashboard;
+        for (let i = 0; i < 300; i++) {
+            for (const frame of page.frames()) { if (await frame.locator('#receiver-toggle').count()) { dashboard = frame; break; } }
+            if (dashboard) { break; } await delay(100);
+        }
+        if (!dashboard) { await page.screenshot({ path: join(directory, 'editor-failure.png') }); }
+        assert.ok(dashboard, 'The actual dashboard webview opened.');
+        await dashboard.waitForFunction(() => document.getElementById('setup-restore').disabled, undefined, { timeout: 15000 });
+        await dashboard.evaluate(() => {
+            window.syntheticUiState = { busyVersion: 0 };
+            window.addEventListener('message', event => {
+                if (event.origin !== window.location.origin || event.data?.type !== 'state') return;
+                window.syntheticUiState = { busyVersion: window.syntheticUiState.busyVersion + (event.data.busy ? 1 : 0), busy: event.data.busy, tab: event.data.setupTab };
+            });
+        });
+        const clickAndSettle = async locator => {
+            const before = await dashboard.evaluate(() => window.syntheticUiState.busyVersion);
+            await locator.click();
+            await dashboard.waitForFunction(before => window.syntheticUiState.busyVersion > before && !window.syntheticUiState.busy, before);
+        };
+        const openProvider = async selected => {
+            if (!await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('nav [data-action=setup]'));
+            await clickAndSettle(dashboard.locator('#provider-tab-' + selected));
+            await dashboard.locator(selected === 'codex' ? '#setup-panel' : selected === 'claude' ? '#claude-panel' : '#assistant-panel').waitFor({ state: 'visible' });
+        };
+        const showDashboard = async () => { if (await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('[data-action=setup-close]')); };
+        await dashboard.locator('.header-actions [data-action=settings]').click();
+        await dashboard.locator('#settings-panel').waitFor({ state: 'visible' });
+        await dashboard.locator('#setting-theme').selectOption('light');
+        await dashboard.locator('#about-toggle').click();
+        const discard = page.locator('.monaco-dialog-box').filter({ hasText: 'Discard unsaved changes?' });
+        await discard.getByRole('button', { name: 'Cancel', exact: true }).click();
+        assert.equal(await dashboard.locator('#settings-panel').isVisible(), true);
+        assert.equal(await dashboard.locator('#setting-theme').inputValue(), 'light');
+        await dashboard.locator('#about-toggle').click();
+        await discard.getByRole('button', { name: 'Discard changes', exact: true }).click();
+        await dashboard.locator('#about-panel').waitFor({ state: 'visible' });
+        assert.equal(await dashboard.locator('#settings-panel').isVisible(), false);
+        assert.equal(await dashboard.locator('#dashboard-content').isVisible(), false);
+        await dashboard.locator('#about-close').click();
+        await dashboard.locator('#dashboard-content').waitFor({ state: 'visible' });
+        await dashboard.locator('.header-actions [data-action=settings]').click();
+        await dashboard.locator('#settings-panel').waitFor({ state: 'visible' });
+        assert.equal(await dashboard.locator('#setting-theme').inputValue(), 'system');
+        await dashboard.locator('#setting-retentionDays').selectOption('7');
+        await dashboard.locator('#setting-timeFormat').selectOption('24h');
+        await dashboard.locator('#setting-exportFormat').selectOption('sqlite');
+        await dashboard.locator('[data-action=settings-apply]').click();
+        await dashboard.locator('#settings-panel').waitFor({ state: 'hidden', timeout: 10000 }).catch(async error => { throw new Error(error.message + '\nSettings error: ' + await dashboard.locator('#error').innerText()); });
+        assert.equal(JSON.parse(await readFile(join(profile, 'User', 'settings.json'), 'utf8'))['agent-usage-meter.retentionDays'], 7);
+        assert.equal(JSON.parse(await readFile(join(profile, 'User', 'settings.json'), 'utf8'))['agent-usage-meter.timeFormat'], '24h');
+        const storage = join(profile, 'User', 'workspaceStorage');
+        const historyRelative = (await readdir(storage, { recursive: true })).find(name => name.endsWith(join('history', 'history.sqlite')));
+        assert.ok(historyRelative, 'The installed distribution opens its bundled SQLite worker and WASM.');
+        const historyPath = join(storage, historyRelative);
+        assert.equal((await readFile(historyPath)).subarray(0, 16).toString(), 'SQLite format 3\0');
+        const unappliedClaude = join(directory, 'unapplied-claude', 'settings.json');
+        await openProvider('claude');
+        await dashboard.locator('#claude-config-path').fill(unappliedClaude);
+        await clickAndSettle(dashboard.locator('#receiver-toggle'));
+        assert.equal(await dashboard.locator('#receiver-label').innerText(), 'Start collection');
+        assert.equal(await dashboard.locator('#provider-status-claude').innerText(), 'Stopped');
+        assert.equal(await dashboard.locator('#claude-config-path').inputValue(), unappliedClaude);
+        assert.equal(await page.locator('.monaco-dialog-box').count(), 0);
+        await assert.rejects(readFile(unappliedClaude), { code: 'ENOENT' });
+        // Discard only this fictional draft before configuring the synthetic Codex provider.
+        await dashboard.locator('#provider-tab-codex').click();
+        const discardClaude = page.locator('.monaco-dialog-box').filter({ hasText: 'Discard unsaved changes?' });
+        await discardClaude.getByRole('button', { name: 'Discard changes', exact: true }).click();
+        await openProvider('codex');
+        await dashboard.locator('#config-path').fill(config);
+        await dashboard.locator('[name=observation][value=files]').evaluate(input => input.click());
+        await dashboard.locator('#file-names').evaluate(input => input.click());
+        await dashboard.locator('#domain-names').evaluate(input => input.click());
+        assert.equal(await dashboard.locator('#setup-panel .provider-actions button.primary').count(), 1, 'Initial setup presents only Apply and start.');
+        assert.equal(await dashboard.locator('#setup-panel .setup-or').count(), 0);
+        await dashboard.locator('#setup-apply').click();
+        await dashboard.locator('#notice').filter({ hasText: 'Configuration applied' }).waitFor({ state: 'visible', timeout: 10000 });
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        const applied = await readFile(config, 'utf8'); const token = applied.match(/Bearer ([a-f0-9]{64})/)?.[1];
+        assert.ok(token, 'The local receiver credential was written only to the synthetic config.');
+        assert.equal(JSON.parse(await readFile(join(directory, 'hooks.json'), 'utf8')).hooks.PostToolUse.length, 1);
+        assert.equal((await fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify(envelope([log('codex.tool_result', { tool_name: 'synthetic_read', success: true })])) })).status, 200);
+        await dashboard.locator('#calls').filter({ hasText: '1' }).waitFor({ state: 'attached' });
+        await dashboard.locator('#chart .calls-bar').waitFor({ state: 'attached' });
+        assert.equal(await dashboard.locator('.metrics article').count(), 6);
+        assert.equal(await dashboard.locator('#live').getAttribute('data-running'), 'true');
+        const hookCommand = JSON.parse(await readFile(join(directory, 'hooks.json'), 'utf8')).hooks.PostToolUse[0].hooks[0].command;
+        const helperConfig = hookCommand.match(/--config ['"]([^'"]+)['"]/)?.[1];
+        assert.ok(helperConfig, 'The hook command uses the generated receiver configuration.');
+        const helper = join(dirname(helperConfig), 'codex-hook.cjs');
+        assert.ok(hookCommand.includes(helper), 'The hook points to stable extension storage.');
+        assert.ok(!hookCommand.includes(process.env.AGENT_USAGE_METER_TEST_EXTENSION || resolve(__dirname, '..')), 'The hook does not point into a versioned extension directory.');
+        const metadata = spawnSync(process.execPath, [helper, '--config', helperConfig], {
+            input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'read_file', tool_use_id: 'synthetic-target', session_id: 'synthetic',
+                cwd: workspace, tool_input: { path: join(workspace, 'docs', 'guide.md'), url: 'https://docs.example.test/private?token=SYNTHETIC_SECRET' } }),
+            encoding: 'utf8', timeout: 5000, env: { ...process.env, OTEL_SDK_DISABLED: 'true', OTEL_PROPAGATORS: 'none' },
+        });
+        assert.equal(metadata.status, 0); assert.equal(metadata.stdout, ''); assert.equal(metadata.stderr, '');
+        await dashboard.locator('#targets').filter({ hasText: 'docs/guide.md' }).waitFor({ state: 'attached' });
+        await dashboard.locator('#domains').filter({ hasText: 'docs.example.test' }).waitFor({ state: 'attached' });
+        assert.equal(await dashboard.locator('#recent').innerText().then(text => text.includes('SYNTHETIC_SECRET')), false);
+        {
+            const revision = await dashboard.locator('#setup-panel').getAttribute('data-revision');
+            await dashboard.locator('nav [data-action=setup]').click();
+            await dashboard.waitForFunction(previous => document.getElementById('setup-panel').dataset.revision !== previous, revision);
+        }
+        await dashboard.locator('#setup-apply-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'attached' });
+        assert.equal(await dashboard.locator('[name=observation][value=files]').isChecked(), true);
+        await dashboard.locator('[name=observation][value=usage]').evaluate(input => input.click());
+        assert.equal(await dashboard.locator('#setup-apply-label').innerText(), 'Apply changes');
+        {
+            const revision = await dashboard.locator('#setup-panel').getAttribute('data-revision');
+            await dashboard.locator('#setup-apply').click();
+            await dashboard.waitForFunction(previous => document.getElementById('setup-panel').dataset.revision !== previous, revision);
+        }
+        await dashboard.locator('#setup-status-notice #notice').filter({ hasText: 'Configuration applied' }).waitFor({ state: 'visible' });
+        assert.equal(await dashboard.locator('#agent-setup-panel').isVisible(), true, 'Updating a running provider keeps setup open.');
+        await dashboard.locator('[data-action=setup-close]').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await assert.rejects(readFile(join(directory, 'hooks.json')), { code: 'ENOENT' });
+        assert.equal((await readFile(config, 'utf8')).match(/Bearer ([a-f0-9]{64})/)?.[1], token, 'Configuration updates preserve the credential.');
+        const localOptions = JSON.parse(await readFile(helperConfig, 'utf8'));
+        assert.equal(localOptions.fileNames, false); assert.equal(localOptions.domains, false);
+        assert.equal(await dashboard.locator('#targets').innerText().then(text => text.includes('docs/guide.md')), false);
+        assert.equal(await dashboard.locator('#domains tr').count(), 0);
+        await dashboard.locator('#receiver-toggle').click();
+        await dashboard.locator('#receiver-label').filter({ hasText: 'Start collection' }).waitFor({ state: 'attached' });
+        await openProvider('claude');
+        await dashboard.locator('#claude-config-path').fill(unappliedClaude);
+        await clickAndSettle(dashboard.locator('#receiver-toggle'));
+        assert.equal(await dashboard.locator('#provider-status-codex').innerText(), 'Collecting');
+        assert.equal(await dashboard.locator('#provider-status-claude').innerText(), 'Stopped');
+        assert.equal(await dashboard.locator('#claude-panel').isVisible(), true);
+        assert.equal(await page.locator('.monaco-dialog-box').count(), 0);
+        await assert.rejects(readFile(unappliedClaude), { code: 'ENOENT' });
+        await clickAndSettle(dashboard.locator('#receiver-toggle'));
+        await dashboard.locator('#provider-tab-codex').click();
+        await discardClaude.getByRole('button', { name: 'Discard changes', exact: true }).click();
+        await openProvider('codex');
+        await dashboard.locator('#hook-toggle').click();
+        await dashboard.locator('#hook-badge').filter({ hasText: /^Configured$/ }).waitFor({ state: 'visible' });
+        assert.match(await dashboard.locator('#hook-status').innerText(), /If target observations are missing/);
+        {
+            const beforeApproval = await readFile(config, 'utf8');
+            const approval = '\n[hooks.state."synthetic:post_tool_use:0:0"]\ntrusted_hash = "sha256:' + 'a'.repeat(64) + '"\n';
+            await writeFile(config, beforeApproval + approval);
+            await clickAndSettle(dashboard.locator('[data-action=setup-close]')); await openProvider('codex');
+            assert.equal(await dashboard.locator('#setup-apply').isEnabled(), true, 'Codex approval must not block collection.');
+            assert.equal(await dashboard.locator('#setup-restore').isEnabled(), true, 'Codex approval must not block restoration.');
+            await clickAndSettle(dashboard.locator('#setup-apply'));
+            assert.equal(await dashboard.locator('#setup-apply-label').innerText(), 'Stop collection');
+            await clickAndSettle(dashboard.locator('#setup-apply'));
+            assert.equal(await dashboard.locator('#setup-apply-label').innerText(), 'Start collection');
+            assert.equal(await readFile(config, 'utf8'), beforeApproval + approval, 'Collection controls leave agent configuration untouched.');
+            await writeFile(config, beforeApproval);
+        }
+        await dashboard.locator('[data-action=check-hook]').click();
+        const hookResult = page.locator('.monaco-dialog-box').filter({ hasText: 'Hook files: Configured.' });
+        await hookResult.waitFor({ state: 'visible' });
+        assert.match(await hookResult.innerText(), /If target observations are missing/);
+        assert.ok((await hookResult.innerText()).includes('/hooks'));
+        assert.ok(!(await hookResult.innerText()).includes(';'));
+        const bounds = await hookResult.boundingBox(); const viewport = page.viewportSize();
+        assert.ok(Math.abs(bounds.x + bounds.width / 2 - viewport.width / 2) < 10, 'Hook-check feedback is centered.');
+        await hookResult.getByRole('button', { name: 'OK', exact: true }).click();
+        await hookResult.waitFor({ state: 'hidden' });
+        assert.equal(await dashboard.locator('#agent-setup-panel').isVisible(), true);
+        assert.equal(JSON.parse(await readFile(join(directory, 'hooks.json'), 'utf8')).hooks.PostToolUse.length, 1);
+        assert.equal(await dashboard.locator('#receiver-label').innerText(), 'Start collection', 'Installing a hook preserves paused collection.');
+        await dashboard.locator('#hook-toggle').click();
+        await dashboard.locator('#hook-badge').filter({ hasText: /^Not configured$/ }).waitFor({ state: 'visible' });
+        await assert.rejects(readFile(join(directory, 'hooks.json')), { code: 'ENOENT' });
+        assert.equal(await dashboard.locator('#receiver-label').innerText(), 'Start collection', 'Removing a hook preserves paused collection.');
+        await dashboard.locator('[data-action=setup-close]').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        assert.equal((await readFile(config, 'utf8')).match(/Bearer ([a-f0-9]{64})/)?.[1], token);
+        await dashboard.locator('#receiver-toggle').click();
+        await dashboard.locator('#receiver-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'attached' });
+        await openProvider('codex');
+        await dashboard.locator('#setup-restore').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await dashboard.locator('#notice').filter({ hasText: 'Previous configuration restored' }).waitFor({ state: 'attached' });
+        assert.equal(await readFile(config, 'utf8'), original);
+        await assert.rejects(fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', body: '{}' }));
+        assert.equal(await dashboard.locator('#setup-restore').isEnabled(), false);
+        await showDashboard(); await dashboard.locator('#source').selectOption('copilot');
+        await openProvider('copilot');
+        await dashboard.locator('#assistant-panel').waitFor({ state: 'visible' });
+        await dashboard.locator('#assistant-mode').selectOption('editor');
+        await dashboard.locator('#assistant-apply').click();
+        await dashboard.locator('#notice').filter({ hasText: 'Configuration applied' }).waitFor({ state: 'visible' });
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        const settingsPath = join(profile, 'User', 'settings.json');
+        const assistantSettings = JSON.parse(await readFile(settingsPath, 'utf8'));
+        const exportPath = assistantSettings['github.copilot.chat.otel.outfile'];
+        assert.ok(exportPath); assert.equal(assistantSettings['github.copilot.chat.otel.captureContent'], false);
+        assert.equal(assistantSettings['github.copilot.chat.otel.captureIdentity'], false);
+        assert.equal(assistantSettings['telemetry.telemetryLevel'], 'off');
+        const event = (operation, id, attributes = {}) => ({ _spanContext: { traceId: '1'.repeat(32), spanId: id.repeat(16) },
+            startTime: Date.now() - 10, endTime: Date.now(), status: { code: 1 },
+            attributes: { 'gen_ai.operation.name': operation, 'gen_ai.conversation.id': 'synthetic-session', ...attributes } });
+        const exported = [event('invoke_agent', '1', { 'gen_ai.usage.input_tokens': 10000 }),
+            event('chat', '2', { 'gen_ai.request.model': 'synthetic-model', 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 20 }),
+            event('execute_tool', '3', { 'gen_ai.tool.name': 'synthetic_assistant_tool' })];
+        await appendFile(exportPath, exported.map(item => JSON.stringify(item) + '\n').join(''));
+        await dashboard.locator('#tools').filter({ hasText: 'synthetic_assistant_tool' }).waitFor({ state: 'attached' });
+        assert.equal(await dashboard.locator('#calls').innerText(), '1'); assert.equal(await dashboard.locator('#tokens').innerText(), '120');
+        assert.equal(await dashboard.locator('#sessions').innerText(), '1'); assert.equal(await dashboard.locator('#warnings').innerText(), '—');
+        await dashboard.locator('#traces summary').first().click(); await dashboard.locator('.span-row').first().waitFor({ state: 'attached' });
+        assert.equal(await dashboard.locator('.span-row').count(), 3);
+        // Enable both integrations in this same disposable editor window.
+        await openProvider('codex');
+        await dashboard.locator('#setup-panel').waitFor();
+        const applyCodingAgent = async () => {
+            await dashboard.locator('#setup-apply-label').filter({ hasText: 'Apply and start' }).waitFor({ state: 'attached' });
+            await dashboard.locator('#setup-apply').click();
+            await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        };
+        await applyCodingAgent();
+        await showDashboard(); await dashboard.locator('#source').selectOption('all');
+        assert.equal(await dashboard.locator('#calls').innerText(), '2');
+        assert.equal(await dashboard.locator('#split-calls .codex strong').innerText(), '1');
+        assert.equal(await dashboard.locator('#split-calls .copilot strong').innerText(), '1');
+        const sendTool = async name => fetch('http://127.0.0.1:' + port + '/v1/logs', { method: 'POST',
+            headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+            body: JSON.stringify(envelope([log('codex.tool_result', { tool_name: name, success: true, duration_ms: 40 })])) });
+        assert.equal((await sendTool('synthetic_second_tool')).status, 200);
+        await dashboard.locator('#calls').filter({ hasText: '3' }).waitFor({ state: 'attached' });
+        await openProvider('codex');
+        await dashboard.locator('#setup-apply').click();
+        await dashboard.locator('#provider-status-codex').filter({ hasText: 'Paused' }).waitFor({ state: 'attached' });
+        assert.match(await dashboard.locator('#provider-status-copilot').innerText(), /Collecting/);
+        await assert.rejects(sendTool('synthetic_stopped_tool'));
+        await appendFile(exportPath, JSON.stringify(event('execute_tool', '6')) + '\n');
+        await dashboard.locator('#calls').filter({ hasText: '4' }).waitFor({ state: 'attached' });
+        await openProvider('codex');
+        const savedCodingConfig = await readFile(config, 'utf8');
+        await dashboard.locator('#setup-apply-label').filter({ hasText: 'Start collection' }).waitFor({ state: 'attached' });
+        await dashboard.locator('#setup-apply').click();
+        await dashboard.locator('#setup-apply-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'attached' });
+        assert.equal(await readFile(config, 'utf8'), savedCodingConfig, 'Starting an unchanged integration does not rewrite its configuration.');
+        assert.match(await dashboard.locator('#provider-status-copilot').innerText(), /Collecting/);
+        await dashboard.locator('#setup-apply').click();
+        await dashboard.locator('#provider-status-codex').filter({ hasText: 'Paused' }).waitFor({ state: 'attached' });
+        await dashboard.locator('#setup-restore').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await dashboard.locator('#notice').filter({ hasText: 'Previous configuration restored' }).waitFor({ state: 'attached' });
+        assert.equal(await readFile(config, 'utf8'), original);
+        assert.match(await dashboard.locator('#provider-status-copilot').innerText(), /Collecting/);
+        await openProvider('copilot');
+        await showDashboard(); await dashboard.locator('#source').selectOption('copilot');
+        assert.equal(await dashboard.locator('#calls').innerText(), '2');
+        await dashboard.locator('#receiver-toggle').click();
+        await dashboard.locator('#receiver-label').filter({ hasText: 'Start collection' }).waitFor({ state: 'attached' });
+        await appendFile(exportPath, JSON.stringify(event('execute_tool', '4')) + '\n'); await delay(1000);
+        assert.equal(await dashboard.locator('#calls').innerText(), '2');
+        await dashboard.locator('#receiver-toggle').click();
+        await dashboard.locator('#receiver-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'attached' });
+        await appendFile(exportPath, JSON.stringify(event('execute_tool', '5')) + '\n');
+        await dashboard.locator('#calls').filter({ hasText: '3' }).waitFor({ state: 'attached' });
+        await openProvider('codex'); await applyCodingAgent();
+        await openProvider('copilot');
+        await openProvider('copilot');
+        await dashboard.locator('#assistant-restore').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await dashboard.locator('#notice').filter({ hasText: 'Previous assistant settings restored' }).waitFor({ state: 'attached' });
+        assert.match(await dashboard.locator('#provider-status-codex').innerText(), /Collecting/);
+        assert.equal((await sendTool('synthetic_third_tool')).status, 200);
+        await showDashboard(); await dashboard.locator('#source').selectOption('codex');
+        await dashboard.locator('#calls').filter({ hasText: '3' }).waitFor({ state: 'attached' });
+        await openProvider('codex');
+        await dashboard.locator('#setup-restore').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await dashboard.locator('#notice').filter({ hasText: 'Previous configuration restored' }).waitFor({ state: 'attached' });
+        assert.equal(await readFile(config, 'utf8'), original);
+        const restoredSettings = JSON.parse(await readFile(settingsPath, 'utf8'));
+        assert.equal(Object.keys(restoredSettings).some(key => key.startsWith('github.copilot.chat.otel.')), false);
+        assert.equal(restoredSettings['telemetry.telemetryLevel'], 'off');
+        await delay(1800);
+        assert.ok((await readFile(historyPath)).includes(Buffer.from('synthetic_third_tool')), 'Collected metadata reaches the workspace database.');
+        assert.ok(!(await readFile(historyPath)).includes(Buffer.from('docs/guide.md')), 'Opting out also removes saved optional names.');
+        // Configure the third provider alongside the other two, using only synthetic user files.
+        const claudeConfig = join(directory, 'claude-user', 'settings.json');
+        await mkdir(dirname(claudeConfig), { recursive: true });
+        const claudeOriginal = JSON.stringify({ permissions: { deny: ['Read(.env)'] }, env: { SYNTHETIC_SETTING: 'preserve' } }, null, 4);
+        await writeFile(claudeConfig, claudeOriginal);
+        await openProvider('codex'); await applyCodingAgent();
+        await openProvider('copilot'); await dashboard.locator('#assistant-mode').selectOption('editor'); await dashboard.locator('#assistant-apply').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await openProvider('claude'); await dashboard.locator('#claude-config-path').fill(claudeConfig);
+        await dashboard.locator('#claude-apply').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        const claudeSettings = JSON.parse(await readFile(claudeConfig, 'utf8'));
+        const claudeToken = claudeSettings.env.OTEL_EXPORTER_OTLP_LOGS_HEADERS.match(/Bearer ([a-f0-9]{64})/)[1];
+        assert.notEqual(claudeToken, token); assert.equal(claudeSettings.env.OTEL_LOG_USER_PROMPTS, '0');
+        assert.equal(claudeSettings.env.OTEL_LOG_RAW_API_BODIES, ''); assert.equal(claudeSettings.env.DISABLE_TELEMETRY, '1');
+        for (const name of ['codex', 'copilot', 'claude']) assert.match(await dashboard.locator('#provider-status-' + name).textContent(), /Collecting/);
+        const logs = [log('tool_result', { tool_name: 'Read', success: 'true', duration_ms: 5 }),
+            log('api_request', { model: 'synthetic-model', input_tokens: 100, output_tokens: 20, cache_read_tokens: 50, cache_creation_tokens: 30, 'user.email': 'SYNTHETIC_PRIVATE', prompt: 'SYNTHETIC_PRIVATE' }),
+            log('tool_decision', { tool_name: 'Read', decision: 'accept' })].map(record => ({ ...record, eventName: 'claude_code.' + record.attributes.find(attr => attr.key === 'event.name').value.stringValue }));
+        const claudeBody = JSON.stringify(envelope(logs));
+        const submitClaude = credential => fetch('http://127.0.0.1:' + claudePort + '/v1/logs', { method: 'POST', headers: { authorization: 'Bearer ' + credential, 'content-type': 'application/json' }, body: claudeBody });
+        assert.equal((await submitClaude(token)).status, 401); assert.equal((await submitClaude(claudeToken)).status, 200);
+        await showDashboard(); await dashboard.locator('#source').selectOption('claude');
+        await dashboard.locator('#calls').filter({ hasText: /^1$/ }).waitFor({ state: 'visible' });
+        assert.equal(await dashboard.locator('#tokens').innerText(), '200'); assert.equal(await dashboard.locator('#warnings').innerText(), '—');
+        await dashboard.locator('#live').hover(); await dashboard.locator('#live-details').waitFor({ state: 'visible' });
+        assert.match(await dashboard.locator('#live-details').innerText(), /Claude Code · 4 retained events/);
+        await dashboard.locator('#source').selectOption('all'); assert.equal(await dashboard.locator('#split-calls .provider-measurement').count(), 3);
+        await delay(1800); assert.ok(!(await readFile(historyPath)).includes(Buffer.from('SYNTHETIC_PRIVATE')));
+        await openProvider('claude'); await dashboard.locator('#claude-restore').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        assert.equal(await readFile(claudeConfig, 'utf8'), claudeOriginal);
+        await assert.rejects(submitClaude(claudeToken));
+        assert.match(await dashboard.locator('#provider-status-codex').textContent(), /Collecting/); assert.match(await dashboard.locator('#provider-status-copilot').textContent(), /Collecting/);
+        await openProvider('codex');
+        if ((await dashboard.locator('#hook-toggle-label').innerText()) === 'Install hook') {
+            await dashboard.locator('#hook-toggle').click();
+            await dashboard.locator('#hook-badge').filter({ hasText: /^Configured$/ }).waitFor({ state: 'visible' });
+        }
+        await dashboard.locator('#setup-restore').click(); await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await assert.rejects(readFile(join(directory, 'hooks.json')), { code: 'ENOENT' });
+        await openProvider('codex');
+        await dashboard.waitForFunction(() => !document.getElementById('setup-apply').disabled && document.getElementById('setup-restore').hidden);
+        assert.equal(await dashboard.locator('[name=observation][value=usage]').isChecked(), true, JSON.stringify(await dashboard.locator('#setup-panel').evaluate(node => ({ revision: node.dataset.revision, status: document.getElementById('setup-status').textContent, hook: document.getElementById('hook-badge').textContent, usage: document.querySelector('[name=observation][value=usage]').checked, targets: document.querySelector('[name=observation][value=files]').checked }))));
+        assert.equal(await dashboard.locator('#hook-toggle').isVisible(), false);
+        assert.equal(await dashboard.locator('#hook-pending').isVisible(), false);
+        await dashboard.locator('[data-action=setup-close]').click();
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await openProvider('copilot'); await dashboard.locator('#assistant-restore').click(); await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        await showDashboard(); await dashboard.locator('#source').selectOption('codex');
+        await dashboard.locator('.header-actions [data-action=clear]').click();
+        let dialog = page.locator('.monaco-dialog-box').filter({ hasText: 'Clear retained activity and local history?' });
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        assert.equal(await dashboard.locator('#calls').innerText(), '3');
+        await dashboard.locator('.header-actions [data-action=clear]').click();
+        await dialog.getByRole('button', { name: 'Clear history', exact: true }).click();
+        await dashboard.locator('#calls').filter({ hasText: /^0$/ }).waitFor({ state: 'visible' });
+        assert.ok(!(await readFile(historyPath)).includes(Buffer.from('synthetic_third_tool')), 'Confirmed clear removes persisted events.');
+        await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-editor-setup.png') });
+        passed = true;
+        console.log('PASS: three simultaneous providers including Claude Code, separate receiver credentials, reversible user settings, tabbed setup, split measurements, independent stop/restore, source filters and resume; authenticated exports, privacy opt-out and exact configuration restoration in an isolated editor.');
+    } finally {
+        if (!browser) {
+            try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`, { timeout: 2000 }); } catch { /* Startup may have failed before Electron listened. */ }
+        }
+        await closeEditor(browser, child, `http://127.0.0.1:${debugPort}`);
+        if (passed) { await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+        else { console.error('Synthetic editor artifacts: ' + directory); }
+    }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

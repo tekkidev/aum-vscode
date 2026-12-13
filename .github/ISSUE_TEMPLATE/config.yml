@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Vadim Bakhrenkov
+# SPDX-License-Identifier: MIT
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/tekkidev/aum-vscode/blob/main/SECURITY.md
+    about: Use the private reporting instructions; do not disclose vulnerabilities in public issues.
+  - name: Documentation
+    url: https://aum.vadim.dev/
+    about: Setup guides, supported measurements and troubleshooting.

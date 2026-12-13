@@ -1,0 +1,23 @@
+# Dependencies and generated output
+node_modules/
+out/
+dist/
+coverage/
+test-results/
+*.vsix
+
+# Generated dashboard bundle
+media/activity-data.js
+
+# Runtime data
+receiver.json
+receiver-*.json
+*.sqlite
+*.sqlite-*
+
+# Environment, temporary files and editor metadata
+.env*
+*.log
+*.tmp
+.DS_Store
+.idea/

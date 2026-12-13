@@ -1,0 +1,64 @@
+# Copyright (c) 2026 Vadim Bakhrenkov
+# SPDX-License-Identifier: MIT
+name: Bug report
+description: Report a reproducible problem with Agent Usage Meter.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports are public. Remove credentials, configuration contents, private paths,
+        target names and domains from screenshots and examples. Use synthetic data.
+        For vulnerabilities, use the [private reporting instructions](https://github.com/tekkidev/aum-vscode/blob/main/SECURITY.md).
+  - type: input
+    id: extension-version
+    attributes:
+      label: Agent Usage Meter version
+    validations:
+      required: true
+  - type: input
+    id: editor-version
+    attributes:
+      label: VS Code version
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and agent client
+      description: Include the agent client version and whether it runs locally, over SSH, in WSL or in a container. Omit hostnames and paths.
+    validations:
+      required: true
+  - type: dropdown
+    id: integrations
+    attributes:
+      label: Affected integrations
+      multiple: true
+      options:
+        - OpenAI Codex
+        - GitHub Copilot
+        - Claude Code
+        - Dashboard or shared settings
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide a minimal example with synthetic inputs.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional details
+      description: Optional sanitized screenshots or error messages. Do not attach raw exports, databases or configuration files.
