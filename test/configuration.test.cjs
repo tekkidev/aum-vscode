@@ -27,7 +27,7 @@ test('TOML edits preserve unrelated settings, comments, quoted keys, multiline s
     assert.ok(result.includes('[[mcp_servers.example.items]]\r\nname="one"'));
     const value = decode(result);
     assert.equal(value.otel.exporter['otlp-http'].headers.Authorization, `Bearer ${token}`);
-    assert.equal(value.otel.metrics_exporter, 'none');
+    assert.deepEqual(value.otel.metrics_exporter, { 'otlp-http': { endpoint: endpoint + '/v1/metrics', protocol: 'json', headers: { Authorization: 'Bearer ' + token } } });
     assert.equal(value.otel.log_user_prompt, false);
     assert.equal(value.analytics.enabled, false);
 });
@@ -446,3 +446,21 @@ test('retained approval records do not count as hook registration after restorat
     assert.deepEqual(await manager.status(path, command), { managed: false, conflict: false, hook: 'disabled' });
     assert.equal(await readFile(path, 'utf8'), trust, 'Hook inspection and removal leave Codex approval records unchanged.');
 }));
+
+test('a managed setup from the earlier revision offers an update without replacing its original backup', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-usage-meter-upgrade-')), path = join(dir, 'config.toml');
+    const original = '# original user settings\nmodel = "synthetic"\n', options = defaults(path);
+    const legacy = (await configureToml(original, options, endpoint, token)).replace(/^metrics_exporter =.*$/m, 'metrics_exporter = "none"');
+    const { createHash } = require('node:crypto');
+    const saved = { version: 1, options, files: [{ path, original, applied: legacy, accepted: [createHash('sha256').update('file:' + legacy).digest('hex')] }] };
+    const vault = secrets(); await vault.store('agent-usage-meter.codex.configuration.v1', JSON.stringify(saved));
+    const manager = new CodexConfiguration(vault, dir);
+    try {
+        await writeFile(path, legacy);
+        assert.equal((await manager.status()).needsUpdate, true); assert.equal((await manager.status()).conflict, false);
+        await manager.apply(options, endpoint, token, command);
+        assert.equal((await manager.status()).needsUpdate, false);
+        assert.equal(decode(await readFile(path, 'utf8')).otel.metrics_exporter['otlp-http'].endpoint, endpoint + '/v1/metrics');
+        await manager.restore(); assert.equal(await readFile(path, 'utf8'), original);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -15,7 +15,8 @@ and latency, or follow activity from a single session.
 
 - Compare providers, tools and models, and filter by source or session.
 - Chart tool calls and input/output tokens, with per-minute maxima and recent values.
-- Inspect reported API requests, approval decisions and supported session traces.
+- Compare cache reuse, request sizes, latency percentiles and reported cost estimates.
+- Inspect reported API requests, compactions, approval decisions and session traces.
 - Optionally observe explicit Codex file targets and URL domains.
 - Keep local SQLite history and export JSON, CSV or SQLite.
 

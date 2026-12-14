@@ -3,6 +3,7 @@
 import { ActivityEvent, count, duration, Identity, label, object } from '../model';
 import { AgentAdapter } from './types';
 import { logRecords, timestamp } from './otlp';
+import { CompactionMetrics } from './compaction-metrics';
 import { domainName, ObservationOptions, relativeTarget } from './codex-targets';
 export { observeTargets, observeTargets as observeFiles } from './codex-targets';
 const first = (values: Map<string, unknown>, ...keys: string[]): unknown => keys.map(key => values.get(key)).find(value => value !== undefined);
@@ -14,6 +15,9 @@ const events = new Map<string, ActivityEvent['kind']>([
 ]);
 
 export class CodexAdapter implements AgentAdapter {
+    private readonly compactions = new CompactionMetrics('codex', 'codex.task.compact');
+    resetMetrics(): void { this.compactions.reset(); }
+    decodeMetrics(payload: unknown, identify: Identity): ActivityEvent[] { return this.compactions.decode(payload, identify); }
     private observation: ObservationOptions = {};
     setObservation(options: ObservationOptions): void { this.observation = { fileNames: options.fileNames === true, domains: options.domains === true }; }
     readonly id = 'codex';

@@ -16,7 +16,8 @@ export interface SetupOptions {
 }
 export interface Secrets { get(key: string): Thenable<string | undefined> | Promise<string | undefined>; store(key: string, value: string): Thenable<void> | Promise<void>; delete(key: string): Thenable<void> | Promise<void>; }
 interface SavedFile { path: string; original: string | null; applied?: string | null; accepted: string[]; }
-interface Backup { version: 1; options: SetupOptions; files: SavedFile[]; }
+interface Backup { version: 1; configurationRevision?: number; options: SetupOptions; files: SavedFile[]; }
+const configurationRevision = 2;
 const key = 'agent-usage-meter.codex.configuration.v1';
 const limit = 65536;
 export class SetupError extends Error {}
@@ -143,7 +144,7 @@ export async function configureToml(source: string, options: SetupOptions, endpo
     const targets: { path: string[]; value?: string }[] = [
         { path: ['otel', 'exporter'], value: `{ otlp-http = { endpoint = ${JSON.stringify(`${endpoint}/v1/logs`)}, protocol = "json", headers = { Authorization = ${JSON.stringify(`Bearer ${token}`)} } } }` },
         { path: ['otel', 'trace_exporter'], value: '"none"' },
-        { path: ['otel', 'metrics_exporter'], value: '"none"' },
+        { path: ['otel', 'metrics_exporter'], value: `{ otlp-http = { endpoint = ${JSON.stringify(`${endpoint}/v1/metrics`)}, protocol = "json", headers = { Authorization = ${JSON.stringify(`Bearer ${token}`)} } } }` },
         { path: ['otel', 'log_user_prompt'], value: 'false' },
         { path: ['otel', 'log_agent_responses'], value: 'false' },
         { path: ['otel', 'log_guardian_assessments'], value: 'false' },
@@ -286,7 +287,7 @@ export class CodexConfiguration {
         try {
             const value = JSON.parse(text) as Backup;
             validateOptions(value.options);
-            if (value.version !== 1 || !Array.isArray(value.files) || (value.files.length < 1 || value.files.length > 2) ||
+            if (value.version !== 1 || value.configurationRevision !== undefined && (!Number.isSafeInteger(value.configurationRevision) || value.configurationRevision < 1) || !Array.isArray(value.files) || (value.files.length < 1 || value.files.length > 2) ||
                 value.files.some((file, i) => file.path !== (i ? join(dirname(value.options.path), 'hooks.json') : value.options.path) ||
                     (file.original !== null && (typeof file.original !== 'string' || Buffer.byteLength(file.original) > limit)) ||
                     (file.applied !== undefined && file.applied !== null && (typeof file.applied !== 'string' || Buffer.byteLength(file.applied) > limit)) ||
@@ -299,7 +300,7 @@ export class CodexConfiguration {
         return { fileNames: saved?.options.files === true && saved.options.fileNames === true,
             domains: saved?.options.files === true && saved.options.domains === true };
     }
-    async status(path?: string, command?: string): Promise<{ options?: SetupOptions; managed: boolean; conflict: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' }> {
+    async status(path?: string, command?: string): Promise<{ options?: SetupOptions; managed: boolean; conflict: boolean; needsUpdate?: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' }> {
         const saved = await this.backup();
         if (!saved) {
             let found = false;
@@ -321,7 +322,7 @@ export class CodexConfiguration {
             const current = await read(join(dirname(saved.options.path), 'hooks.json'));
             if (hasHook(hookDocument(current).list, command)) hook = 'installed';
         }
-        return { options: saved.options, managed: true, conflict, hook };
+        return { options: saved.options, managed: true, conflict, hook, needsUpdate: (saved.configurationRevision ?? 1) < configurationRevision };
     }
     private async lock<T>(run: () => Promise<T>): Promise<T> {
         return withConfigurationLock(this.coordinationDirectory, run);
@@ -345,7 +346,7 @@ export class CodexConfiguration {
             const after: (string | null)[] = [await configureToml(files[0]!.original ?? '', options, endpoint, token)];
             if (files[1]) { after.push(options.files ? configureHooks(files[1].original, hookCommand) : removeHook(files[1].original, hookCommand)); }
             after[0] = await preserveApprovalState(after[0]!, before[0]!, files[1] ? changedHookApprovals(hookPath, before[1]!, after[1]!) : undefined);
-            const next: Backup = { version: 1, options, files: files.map((file, i) => ({ ...file, applied: after[i]!, accepted: [...new Set([digest(before[i]!), digest(after[i]!)])] })) };
+            const next: Backup = { version: 1, configurationRevision, options, files: files.map((file, i) => ({ ...file, applied: after[i]!, accepted: [...new Set([digest(before[i]!), digest(after[i]!)])] })) };
             await mkdir(dirname(options.path), { recursive: true, mode: 0o700 });
             // Save recovery information before replacing either file.
             await withSecretStorage(() => this.secrets.store(key, JSON.stringify(next)));

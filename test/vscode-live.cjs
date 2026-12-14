@@ -8,7 +8,7 @@ const { dirname, join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright-core');
-const { envelope, log } = require('./fixtures.cjs');
+const { envelope, log, compactionMetric } = require('./fixtures.cjs');
 const { closeEditor } = require('./editor-lifecycle.cjs');
 
 async function freePort() {
@@ -153,6 +153,10 @@ async function main() {
             body: JSON.stringify(envelope([log('codex.tool_result', { tool_name: 'synthetic_read', success: true })])) })).status, 200);
         await dashboard.locator('#calls').filter({ hasText: '1' }).waitFor({ state: 'attached' });
         await dashboard.locator('#chart .calls-bar').waitFor({ state: 'attached' });
+        const metricNow = Date.now(), metricStart = metricNow - 1000;
+        for (const [value, time] of [[10, metricNow], [11, metricNow + 1]]) assert.equal((await fetch('http://127.0.0.1:' + port + '/v1/metrics', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(compactionMetric(value, time, { start: metricStart })) })).status, 200);
+        await dashboard.waitForFunction(() => document.getElementById('compaction-total').textContent === '1');
+
         assert.equal(await dashboard.locator('.metrics article').count(), 6);
         assert.equal(await dashboard.locator('#live').getAttribute('data-running'), 'true');
         const hookCommand = JSON.parse(await readFile(join(directory, 'hooks.json'), 'utf8')).hooks.PostToolUse[0].hooks[0].command;
@@ -271,10 +275,15 @@ async function main() {
             startTime: Date.now() - 10, endTime: Date.now(), status: { code: 1 },
             attributes: { 'gen_ai.operation.name': operation, 'gen_ai.conversation.id': 'synthetic-session', ...attributes } });
         const exported = [event('invoke_agent', '1', { 'gen_ai.usage.input_tokens': 10000 }),
-            event('chat', '2', { 'gen_ai.request.model': 'synthetic-model', 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 20 }),
+            event('chat', '2', { 'gen_ai.request.model': 'synthetic-model', 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 20, 'gen_ai.usage.cache_read.input_tokens': 60, 'gen_ai.usage.cache_creation.input_tokens': 10 }),
             event('execute_tool', '3', { 'gen_ai.tool.name': 'synthetic_assistant_tool' })];
         await appendFile(exportPath, exported.map(item => JSON.stringify(item) + '\n').join(''));
         await dashboard.locator('#tools').filter({ hasText: 'synthetic_assistant_tool' }).waitFor({ state: 'attached' });
+        await dashboard.waitForFunction(() => document.getElementById('cache-ratio').textContent === '60%');
+        const sdkNow = Date.now(), sdkStart = sdkNow - 1000;
+        await appendFile(exportPath, [compactionMetric(5, sdkNow, { sdk: true, start: sdkStart }), compactionMetric(6, sdkNow + 1, { sdk: true, start: sdkStart })].map(item => JSON.stringify(item) + '\n').join(''));
+        await dashboard.waitForFunction(() => document.getElementById('compaction-total').textContent === '1');
+
         assert.equal(await dashboard.locator('#calls').innerText(), '1'); assert.equal(await dashboard.locator('#tokens').innerText(), '120');
         assert.equal(await dashboard.locator('#sessions').innerText(), '1'); assert.equal(await dashboard.locator('#warnings').innerText(), '—');
         await dashboard.locator('#traces summary').first().click(); await dashboard.locator('.span-row').first().waitFor({ state: 'attached' });
@@ -366,8 +375,8 @@ async function main() {
         assert.notEqual(claudeToken, token); assert.equal(claudeSettings.env.OTEL_LOG_USER_PROMPTS, '0');
         assert.equal(claudeSettings.env.OTEL_LOG_RAW_API_BODIES, ''); assert.equal(claudeSettings.env.DISABLE_TELEMETRY, '1');
         for (const name of ['codex', 'copilot', 'claude']) assert.match(await dashboard.locator('#provider-status-' + name).textContent(), /Collecting/);
-        const logs = [log('tool_result', { tool_name: 'Read', success: 'true', duration_ms: 5 }),
-            log('api_request', { model: 'synthetic-model', input_tokens: 100, output_tokens: 20, cache_read_tokens: 50, cache_creation_tokens: 30, 'user.email': 'SYNTHETIC_PRIVATE', prompt: 'SYNTHETIC_PRIVATE' }),
+        const logs = [log('tool_result', { tool_name: 'Read', success: 'true', duration_ms: 5, tool_input_size_bytes: 200, tool_result_size_bytes: 4096 }),
+            log('api_request', { model: 'synthetic-model', input_tokens: 100, output_tokens: 20, cache_read_tokens: 50, cache_creation_tokens: 30, cost_usd_micros: 1000, 'user.email': 'SYNTHETIC_PRIVATE', prompt: 'SYNTHETIC_PRIVATE' }),
             log('tool_decision', { tool_name: 'Read', decision: 'accept' })].map(record => ({ ...record, eventName: 'claude_code.' + record.attributes.find(attr => attr.key === 'event.name').value.stringValue }));
         const claudeBody = JSON.stringify(envelope(logs));
         const submitClaude = credential => fetch('http://127.0.0.1:' + claudePort + '/v1/logs', { method: 'POST', headers: { authorization: 'Bearer ' + credential, 'content-type': 'application/json' }, body: claudeBody });
@@ -375,6 +384,9 @@ async function main() {
         await showDashboard(); await dashboard.locator('#source').selectOption('claude');
         await dashboard.locator('#calls').filter({ hasText: /^1$/ }).waitFor({ state: 'visible' });
         assert.equal(await dashboard.locator('#tokens').innerText(), '200'); assert.equal(await dashboard.locator('#warnings').innerText(), '—');
+        assert.equal(await dashboard.locator('#reported-cost').innerText(), '$0.001');
+        assert.equal(await dashboard.locator('#cache-ratio').innerText(), '27.8%');
+        assert.equal(await dashboard.locator('#tools tr').first().locator('td').last().innerText(), '4,096');
         await dashboard.locator('#live').hover(); await dashboard.locator('#live-details').waitFor({ state: 'visible' });
         assert.match(await dashboard.locator('#live-details').innerText(), /Claude Code · 4 retained events/);
         await dashboard.locator('#source').selectOption('all'); assert.equal(await dashboard.locator('#split-calls .provider-measurement').count(), 3);

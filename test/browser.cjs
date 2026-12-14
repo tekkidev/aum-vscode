@@ -210,8 +210,8 @@ async function main() {
             ];
             await notify({ type: 'state', events: models });
             for (const [name, text, detail] of [['partial-cache', '40', '1 measured response'], ['zero-cache', '0', '1 measured response'], ['missing-cache', '—', 'No measured responses']]) {
-                const row = page.locator('#models tr').filter({ has: page.locator('td:first-child', { hasText: name }) });
-                const cell = row.locator('td').last(); assert.equal(await cell.innerText(), text);
+                const row = page.locator('#models tr').filter({ has: page.locator('td:nth-child(2)', { hasText: name }) });
+                const cell = row.locator('td').nth(5); assert.equal(await cell.innerText(), text);
                 assert.ok((await cell.getAttribute('title')).includes(detail));
                 assert.equal(await cell.getAttribute('aria-label'), await cell.getAttribute('title'));
                 await cell.focus(); assert.equal(await cell.evaluate(node => node === document.activeElement), true);
@@ -227,13 +227,60 @@ async function main() {
             ];
             await notify({ type: 'state', events });
             for (const [tool, text, detail] of [['full', '20 ms', '2 measured calls'], ['partial', '50 ms', '1 measured call'], ['missing', '—', 'No latency samples']]) {
-                const cell = page.locator('#tools tr').filter({ has: page.locator('td:first-child', { hasText: new RegExp('^' + tool + '$') }) }).locator('td').last();
+                const cell = page.locator('#tools tr').filter({ has: page.locator('td:first-child', { hasText: new RegExp('^' + tool + '$') }) }).locator('td').nth(4);
                 assert.equal(await cell.innerText(), text);
                 assert.ok((await cell.getAttribute('title')).includes(detail));
                 assert.equal(await cell.getAttribute('aria-label'), await cell.getAttribute('title'));
                 await cell.focus(); assert.equal(await cell.evaluate(node => node === document.activeElement), true);
             }
             await notify(original);
+        }
+        {
+            const previous = await page.evaluate(() => window.latestSyntheticState), now = Date.now();
+            const events = [
+                { id: 'diag-before', adapter: 'claude', kind: 'model', session: 'diag-session', timestamp: now - 2000, model: 'example-model', inputTokens: 100, outputTokens: 10, cachedTokens: 80, cacheWriteTokens: 10, costUsdMicros: 500 },
+                { id: 'diag-compaction', adapter: 'claude', kind: 'compaction', session: 'diag-session', timestamp: now - 1000, compactionCount: 1, compactionType: 'auto', preTokens: 100, postTokens: 20, outcome: 'success' },
+                { id: 'diag-after', adapter: 'claude', kind: 'model', session: 'diag-session', timestamp: now, model: 'example-model', inputTokens: 100, outputTokens: 10, cachedTokens: 20, cacheWriteTokens: 30, costUsdMicros: 500 },
+                { id: 'diag-other', adapter: 'codex', kind: 'model', timestamp: now, inputTokens: 1000, outputTokens: 1 },
+                { id: 'diag-tool', adapter: 'claude', kind: 'tool', timestamp: now, tool: 'Read', durationMs: 11, toolInputBytes: 32, toolOutputBytes: 1024 },
+                { id: 'diag-api', adapter: 'claude', kind: 'api', timestamp: now, durationMs: 100, attempt: 2 }
+            ];
+            await notify({ type: 'state', events, locale: 'en', messages: {} });
+            assert.equal(await page.locator('#cache-ratio').innerText(), '50%');
+            assert.equal(await page.locator('#cache-coverage').innerText(), '2 of 3 responses');
+            assert.equal(await page.locator('#request-largest').innerText(), '1,000');
+            assert.equal(await page.locator('#reported-cost').innerText(), '$0.001');
+            assert.equal(await page.locator('#compaction-total').innerText(), '1');
+        await page.locator('#usage-diagnostics details summary').click();
+        const compactionNote = page.locator('#usage-diagnostics .compaction-notice');
+        assert.equal(await compactionNote.isVisible(), true);
+        assert.equal(await compactionNote.locator('.icon').count(), 1);
+        assert.match(await compactionNote.innerText(), /Counters show increases after a baseline/);
+        await page.locator('#usage-diagnostics details summary').click();
+            assert.equal(await page.locator('#input-trend .input-dot').count(), 3);
+            assert.equal(await page.locator('#input-trend [tabindex="0"]').count(), 1);
+            const firstPoint = page.locator('#input-trend .input-dot').first();
+            await firstPoint.focus();
+            assert.match(await page.locator('#input-point-detail').innerText(), /Claude Code/);
+            await page.keyboard.press('ArrowRight');
+            assert.equal(await page.locator('#input-trend .input-dot').nth(1).evaluate(node => node === document.activeElement), true);
+            await notify({ type: 'state', events, locale: 'en', messages: {} });
+            assert.equal(await page.locator('#input-trend .input-dot').nth(1).evaluate(node => node === document.activeElement), true, 'Updates preserve the selected point and keyboard focus.');
+            await page.keyboard.press('End');
+            assert.match(await page.locator('#input-point-detail').innerText(), /Codex/);
+            await page.keyboard.press('Home');
+            assert.equal(await firstPoint.evaluate(node => node === document.activeElement), true);
+            assert.match(await page.locator('#input-trend-help').innerText(), /cached input.*filtered history.*context window/);
+            await page.locator('#usage-diagnostics details').evaluate(node => { node.open = true; });
+            assert.match(await page.locator('#compactions').innerText(), /80%.*20%/s);
+            assert.match(await page.locator('#latency-diagnostics').innerText(), /100 ms/);
+            const sizeCells = await page.locator('#tools tr').first().locator('td').allInnerTexts();
+            assert.deepEqual(sizeCells.slice(-2), ['32', '1,024']);
+            await page.locator('#source').selectOption('codex');
+            assert.equal(await page.locator('#cache-ratio').innerText(), '—'); assert.equal(await page.locator('#reported-cost').innerText(), '—'); assert.equal(await page.locator('#compaction-total').innerText(), '—');
+            await page.locator('#source').selectOption('all');
+            await page.locator('#usage-diagnostics details').evaluate(node => { node.open = false; });
+            await notify(previous);
         }
         await page.locator('#about-toggle').click();
         await page.locator('#about-panel').waitFor({ state: 'visible' });
@@ -516,6 +563,15 @@ async function main() {
             assert.equal(await page.locator('footer').evaluate(node => getComputedStyle(node).gap), '6px');
             await page.setViewportSize({ width: 390, height: 844 });
         }
+        {
+            const previous = await page.evaluate(() => window.latestSyntheticState);
+            const options = { path: '/synthetic/config.toml', disableAnalytics: true, disableFeedback: true, files: false };
+            await notify({ type: 'state', events: [], setupTab: 'codex', receiverRunning: true, setup: { revision: 999, options, baseline: options, managed: true, conflict: false, needsUpdate: true } });
+            assert.equal(await page.locator('#setup-apply-label').innerText(), 'Apply changes');
+            assert.equal(await page.locator('#setup-apply').getAttribute('data-action'), 'setup-apply');
+            assert.equal(await page.locator('#setup-status .setup-status-text').innerText(), 'Apply changes to update this integration.');
+            await notify(previous);
+        }
         const setup = { revision: 1, managed: false, conflict: false,
             options: { path: '/synthetic/config.toml', disableAnalytics: true, disableFeedback: true, files: false } };
         await page.evaluate(setup => window.postMessage({ type: 'state', events: [], running: true, setupTab: 'codex', setup }, location.origin), setup);
@@ -659,6 +715,7 @@ async function main() {
                 assert.equal(await page.locator('html').getAttribute('lang'), locale);
                 assert.equal(await page.locator('#receiver-label').innerText(), messages['Start collection']);
                 assert.equal(await page.locator('footer > span:last-child').innerText(), messages['Local monitoring']);
+                assert.equal(await page.locator('#usage-diagnostics h2').innerText(), messages['Usage diagnostics']);
                 assert.equal(await page.locator('#live').getAttribute('aria-label'), messages['Local monitoring inactive']);
                 assert.equal(await page.locator('#notice-close').getAttribute('title'), messages['Dismiss notification']);
                 assert.equal(await page.locator('#setup-panel .setup-or').count(), 0);
@@ -753,7 +810,7 @@ async function main() {
         const variant = suffix => screenshotPath.replace(/(\.png)?$/, suffix + '.png');
         await page.mouse.move(0, 0); await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
         await page.screenshot({ path: screenshotPath, fullPage: true });
-        const summary = await page.locator('article:has(#tools)').boundingBox();
+        const summary = await page.locator('#usage-diagnostics').boundingBox();
         const overviewHeight = Math.ceil(summary.y + summary.height + 14);
         await page.setViewportSize({ width: 1500, height: overviewHeight });
         await page.evaluate(() => window.scrollTo(0, 0));
@@ -809,7 +866,6 @@ async function main() {
         }, { nativeStyle, nativeClass });
         await notify({ ...scene, preferences: { ...scene.preferences, theme: 'light' } });
         await page.screenshot({ path: variant('-light'), fullPage: true });
-
         await page.setViewportSize({ width: 1500, height: 1140 });
         await page.emulateMedia({ forcedColors: 'active' });
         const forcedLinks = await page.locator('.about-links a, .about-actions .inline-link').evaluateAll(nodes => nodes.map(node => ({ background: getComputedStyle(node).backgroundImage, fill: getComputedStyle(node).webkitTextFillColor })));

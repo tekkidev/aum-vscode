@@ -34,7 +34,7 @@ function screenshotEvents(now = Date.now()) {
             const adapter = providers[Math.floor(random() * providers.length)];
             const timestamp = now - minute * 60000 - 59000 + Math.floor(random() * 56000);
             result.push({ id: 'screenshot-tool-' + minute + '-' + i, adapter, kind: 'tool', tool: tools[Math.floor(random() * tools.length)],
-                session: 'example-' + adapter, timestamp, durationMs: 70 + Math.floor(random() ** 2 * 2400), outcome: random() < .012 ? 'error' : 'success' });
+                session: 'example-' + adapter, timestamp, toolInputBytes: adapter === 'claude' ? 120 + Math.floor(random() * 900) : undefined, toolOutputBytes: adapter === 'claude' ? 800 + Math.floor(random() ** 2 * 38000) : undefined, durationMs: 70 + Math.floor(random() ** 2 * 2400), outcome: random() < .012 ? 'error' : 'success' });
         }
         for (const [i, adapter] of providers.entries()) {
             if (minute === 4 && adapter === 'claude') contexts[i] = 20000;
@@ -45,7 +45,7 @@ function screenshotEvents(now = Date.now()) {
                 const cached = Math.floor(input * (minute === 4 && adapter === 'claude' ? .25 : .58 + random() * .35));
                 const output = 70 + Math.floor(random() ** 2 * 2200);
                 result.push({ id: 'screenshot-model-' + minute + '-' + i + '-' + response, adapter, kind: 'model', model: ['example-code-model', 'example-assistant-model', 'example-reasoning-model'][i], session: 'example-' + adapter,
-                    timestamp: now - minute * 60000 - 55000 + Math.floor(random() * 52000), durationMs: adapter === 'copilot' ? 250 + Math.floor(random() * 1600) : undefined, outcome: 'success', inputTokens: input, cachedTokens: cached, outputTokens: output });
+                    timestamp: now - minute * 60000 - 55000 + Math.floor(random() * 52000), durationMs: adapter === 'copilot' ? 250 + Math.floor(random() * 1600) : undefined, outcome: 'success', inputTokens: input, cachedTokens: cached, cacheWriteTokens: adapter === 'codex' ? undefined : Math.floor(input * .05), costUsdMicros: adapter === 'claude' ? Math.round((input - cached * .9) * 2.5 + output * 8) : undefined, outputTokens: output });
             }
         }
     }
@@ -56,6 +56,8 @@ function screenshotEvents(now = Date.now()) {
     result.push({ id: 'screenshot-domain', adapter: 'codex', kind: 'web', session: 'example-codex', timestamp: now - 6000, tool: 'fetch_document', outcome: 'unknown', domain: 'docs.example.test' });
     for (let i = 0; i < 18; i++) result.push({ id: 'screenshot-api-' + i, adapter: i % 2 ? 'codex' : 'claude', kind: 'api', timestamp: now - i * 40000 - 3000, durationMs: 250 + i * 113 % 1500, outcome: i === 7 ? 'error' : 'success', httpStatus: i === 7 ? 429 : 200, attempt: 1 });
     for (let i = 0; i < 8; i++) result.push({ id: 'screenshot-decision-' + i, adapter: 'codex', kind: 'decision', timestamp: now - i * 80000 - 1000, tool: i % 2 ? 'apply_patch' : 'read_file', outcome: 'unknown', decision: i === 3 ? 'denied' : 'approved' });
+    result.push({ id: 'screenshot-compaction', adapter: 'claude', kind: 'compaction', session: 'example-claude', timestamp: now - 300000, outcome: 'success', compactionCount: 1, compactionType: 'auto', preTokens: 60000, postTokens: 20000 });
+    result.push({ id: 'screenshot-counter', adapter: 'codex', kind: 'compaction', timestamp: now - 180000, outcome: 'unknown', compactionCount: 2, compactionType: 'remote' });
     return result.sort((a, b) => a.timestamp - b.timestamp);
 }
 module.exports = { demoEvents, screenshotEvents };

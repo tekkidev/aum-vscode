@@ -8,4 +8,6 @@ export interface AgentAdapter {
     readonly title: string;
     decodeLogs(payload: unknown, identify: Identity): ActivityEvent[];
     decodeHookRecords(payload: unknown): ActivityEvent[];
+    decodeMetrics?(payload: unknown, identify: Identity): ActivityEvent[];
+    resetMetrics?(): void;
 }

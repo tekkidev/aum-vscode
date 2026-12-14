@@ -102,7 +102,7 @@ class Dashboard {
     private timer?: ReturnType<typeof setTimeout>;
     private busy = false;
     private readonly configuration: CodexConfiguration;
-    private setupView?: { revision: number; options: SetupOptions; baseline: SetupOptions; managed: boolean; conflict: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' };
+    private setupView?: { revision: number; options: SetupOptions; baseline: SetupOptions; managed: boolean; conflict: boolean; needsUpdate?: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' };
     private setupRevision = 0;
     private setupTab?: Provider;
     private readonly enabledProviders: Set<Provider>;
@@ -447,6 +447,7 @@ class Dashboard {
         }
         if (this.disposed) return;
         const identify = identity(key);
+        this.assistantAdapter.resetMetrics();
         const reader = new AssistantReader(path, value => {
             if (this.disposed || this.assistantReader !== reader) return;
             this.store.add(this.assistantAdapter.decode(value, identify)); this.changed();
@@ -633,7 +634,7 @@ class Dashboard {
     private async clearHistory(): Promise<void> {
         const yes = await vscode.window.showWarningMessage(this.t('Clear retained activity and local history? Existing exports and agent source files are kept.'), { modal: true }, this.t('Clear history'));
         if (yes !== this.t('Clear history')) return;
-        this.store.clear(); this.assistantAdapter.clear(); await this.saveHistory();
+        this.store.clear(); this.assistantAdapter.clear(); this.adapter.resetMetrics(); await this.saveHistory();
         this.notice = 'History cleared.';
     }
     private async exportHistory(format: unknown): Promise<void> {

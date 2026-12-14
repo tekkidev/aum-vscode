@@ -14,12 +14,15 @@ export function safeSnapshot(value: unknown, retentionMs: number, limit: number,
     const validTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= now - retentionMs && value <= now + 60000;
     for (const raw of data.events) {
         const v = object(raw);
-        if (!v || !opaque(v.id) || !isProvider(v.adapter) || !['session', 'api', 'model', 'tool', 'decision', 'file', 'web'].includes(String(v.kind)) || !outcomes.includes(String(v.outcome)) || !validTime(v.timestamp)) continue;
+        if (!v || !opaque(v.id) || !isProvider(v.adapter) || !['session', 'api', 'model', 'tool', 'decision', 'file', 'web', 'compaction'].includes(String(v.kind)) || !outcomes.includes(String(v.outcome)) || !validTime(v.timestamp)) continue;
         const e: ActivityEvent = { id: v.id, adapter: String(v.adapter), kind: v.kind as ActivityEvent['kind'], outcome: v.outcome as ActivityEvent['outcome'], timestamp: v.timestamp };
         if (opaque(v.session)) e.session = v.session;
         for (const key of ['tool', 'model'] as const) { const name = label(v[key]); if (name) e[key] = name; }
-        for (const key of ['inputTokens', 'outputTokens', 'cachedTokens', 'attempt'] as const) { const n = count(v[key]); if (n !== undefined) e[key] = n; }
+        for (const key of ['inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'costUsdMicros', 'toolInputBytes', 'toolOutputBytes', 'preTokens', 'postTokens', 'compactionCount', 'attempt'] as const) { const n = count(v[key]); if (n !== undefined) e[key] = n; }
         if (e.cachedTokens !== undefined && (e.inputTokens === undefined || e.cachedTokens > e.inputTokens)) delete e.cachedTokens;
+        if (e.cacheWriteTokens !== undefined && (e.inputTokens === undefined || e.cacheWriteTokens + (e.cachedTokens ?? 0) > e.inputTokens)) { delete e.cacheWriteTokens; delete e.cachedTokens; }
+        if (e.compactionCount !== undefined && e.compactionCount > 1000000) delete e.compactionCount;
+        if (['auto', 'manual', 'local', 'remote'].includes(String(v.compactionType))) e.compactionType = v.compactionType as ActivityEvent['compactionType'];
         const ms = duration(v.durationMs); if (ms !== undefined) e.durationMs = ms;
         const status = count(v.httpStatus); if (status !== undefined && status >= 100 && status <= 599) e.httpStatus = status;
         if (['approved', 'denied', 'unknown'].includes(String(v.decision))) e.decision = v.decision as ActivityEvent['decision'];
@@ -43,7 +46,7 @@ export function safeSnapshot(value: unknown, retentionMs: number, limit: number,
 }
 export function exportText(snapshot: HistorySnapshot, format: 'json' | 'csv'): string {
     if (format === 'json') return JSON.stringify({ schemaVersion: 1, exportedAt: new Date().toISOString(), ...snapshot }, null, 2) + '\n';
-    const columns = ['recordType', 'id', 'adapter', 'kind', 'timestamp', 'session', 'tool', 'model', 'outcome', 'durationMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'decision', 'fileCategory', 'operation', 'filePath', 'fileType', 'targetType', 'domain', 'httpStatus', 'attempt', 'trace', 'parent', 'name', 'start', 'end'];
+    const columns = ['recordType', 'id', 'adapter', 'kind', 'timestamp', 'session', 'tool', 'model', 'outcome', 'durationMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'decision', 'fileCategory', 'operation', 'filePath', 'fileType', 'targetType', 'domain', 'httpStatus', 'attempt', 'trace', 'parent', 'name', 'start', 'end', 'cacheWriteTokens', 'costUsdMicros', 'toolInputBytes', 'toolOutputBytes', 'preTokens', 'postTokens', 'compactionCount', 'compactionType'];
     const cell = (value: unknown): string => { let text = value === undefined ? '' : String(value); if (/^\s*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
     const records = [...snapshot.events.map(e => ({ recordType: 'event', ...e })), ...snapshot.spans.map(s => ({ recordType: 'span', adapter: 'copilot', ...s }))];
     return [columns.map(cell).join(','), ...records.map(record => columns.map(key => cell((record as unknown as Record<string, unknown>)[key])).join(','))].join('\r\n') + '\r\n';

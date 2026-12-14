@@ -19,11 +19,16 @@ access to local credentials; loopback authentication does not isolate hostile
 software running under that same account.
 
 The Claude Code adapter accepts bounded OTLP/HTTP JSON logs and retains only
-allowlisted tool, request, decision and token metadata. Account, machine, prompt,
+allowlisted tool, request, decision, compaction and token metadata, including numeric
+byte counts and provider-reported cost estimates. Account, machine, prompt,
 response, argument and content attributes are discarded. Setup disables content
 capture, remote usage analytics, error reports and feedback, and routes logs to
 its own authenticated receiver. Managed or project settings and the launch
 environment can override user settings; the extension does not bypass policy.
+
+Codex accepts authenticated OTLP/HTTP JSON logs and compaction metrics. Only
+compaction sums are decoded from metrics. Cumulative counters establish a baseline
+on start or resume so earlier activity is not added as new observations.
 
 The assistant adapter follows only its explicitly configured regular JSONL file,
 with a 16 MiB read limit and a 65,536-character record limit. It discards payloads,

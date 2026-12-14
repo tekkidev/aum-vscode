@@ -3,6 +3,7 @@
 import type { ActivityEvent } from './model';
 import { providerIds, Source } from './providers';
 export { providerIds } from './providers';
+export { usageDiagnostics } from './diagnostics';
 
 export interface ActivityBucket {
     timestamp: number;

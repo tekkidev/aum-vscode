@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Vadim Bakhrenkov
 // SPDX-License-Identifier: MIT
 import { object } from '../model';
-function attributes(value: unknown): Map<string, unknown> {
+export function attributes(value: unknown): Map<string, unknown> {
     const result = new Map<string, unknown>();
     if (!Array.isArray(value) || value.length > 128) { return result; }
     for (const entry of value) {

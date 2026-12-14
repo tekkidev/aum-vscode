@@ -6,7 +6,7 @@ export type Outcome = 'success' | 'error' | 'unknown';
 export interface ActivityEvent {
     id: string;
     adapter: string;
-    kind: 'session' | 'api' | 'model' | 'tool' | 'decision' | 'file' | 'web';
+    kind: 'session' | 'api' | 'model' | 'tool' | 'decision' | 'file' | 'web' | 'compaction';
     timestamp: number;
     session?: string;
     tool?: string;
@@ -16,6 +16,14 @@ export interface ActivityEvent {
     inputTokens?: number;
     outputTokens?: number;
     cachedTokens?: number;
+    cacheWriteTokens?: number;
+    costUsdMicros?: number;
+    toolInputBytes?: number;
+    toolOutputBytes?: number;
+    preTokens?: number;
+    postTokens?: number;
+    compactionCount?: number;
+    compactionType?: 'auto' | 'manual' | 'local' | 'remote';
     decision?: 'approved' | 'denied' | 'unknown';
     fileCategory?: 'sensitive-pattern' | 'other';
     operation?: 'read' | 'write' | 'unknown';
@@ -41,6 +49,13 @@ export function count(value: unknown): number | undefined {
 export function duration(value: unknown): number | undefined {
     const n = typeof value === 'string' && /^\d+(\.\d+)?$/.test(value) ? Number(value) : value;
     return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 86400000 ? n : undefined;
+}
+/** Provider estimates use integer microdollars, including a reported zero. */
+export function costMicros(micros: unknown, dollars?: unknown): number | undefined {
+    const direct = count(micros);
+    if (direct !== undefined) return direct;
+    const value = typeof dollars === 'string' && /^\d+(\.\d+)?$/.test(dollars) ? Number(dollars) : dollars;
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? count(Math.round(value * 1e6)) : undefined;
 }
 
 /** Sanitized metadata only, with bounded retention and best-effort retry deduplication. */

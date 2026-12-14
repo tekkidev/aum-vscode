@@ -1,7 +1,7 @@
 # Agent Usage Meter
 
 > A VS Code extension for local coding-agent activity monitoring. Compare tool
-> calls, reported token usage, latency and supported telemetry from OpenAI Codex,
+> calls, token usage, cache reuse, latency, reported costs and compactions from OpenAI Codex,
 > GitHub Copilot and Claude Code.
 
 Requires VS Code 1.100 or later. Collection runs on the local VS Code UI host.

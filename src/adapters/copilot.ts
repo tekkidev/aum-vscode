@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Vadim Bakhrenkov
 // SPDX-License-Identifier: MIT
 import { ActivityEvent, count, duration, Identity, label, object } from '../model';
+import { CompactionMetrics } from './compaction-metrics';
 
 export interface AgentSpan {
     id: string; trace: string; parent?: string; service: string; name: string;
@@ -19,6 +20,8 @@ function hex(value: unknown, length: number): string | undefined {
 }
 /** Decodes completed file-exporter spans; aggregate agent tokens are never added to per-call tokens. */
 export class CopilotAdapter {
+    private readonly compactions = new CompactionMetrics('copilot', 'copilot_chat.agent.summarization.count');
+    resetMetrics(): void { this.compactions.reset(); }
     private retentionMs = 86400000;
     configure(retentionMs: number): void { this.retentionMs = retentionMs; this.prune(Date.now()); }
     restore(spans: readonly AgentSpan[]): void {
@@ -30,6 +33,7 @@ export class CopilotAdapter {
     private readonly spans = new Map<string, AgentSpan>();
     decode(value: unknown, identify: Identity, now = Date.now()): ActivityEvent[] {
         const raw = object(value); if (!raw) { return []; }
+        if (raw.scopeMetrics !== undefined) return this.compactions.decode(raw, identify, true, now);
         const attrs = object(raw.attributes); if (!attrs) { return []; }
         const operation = attrs['gen_ai.operation.name'];
         if (!['invoke_agent', 'chat', 'execute_tool', 'execute_hook'].includes(String(operation))) { return []; }
@@ -54,14 +58,16 @@ export class CopilotAdapter {
         if (operation === 'chat') {
             const inputTokens = count(attrs['gen_ai.usage.input_tokens']); const outputTokens = count(attrs['gen_ai.usage.output_tokens']);
             const cached = count(attrs['gen_ai.usage.cache_read.input_tokens']);
-            return [{ ...base, kind: 'model', model, inputTokens, outputTokens,
-                cachedTokens: inputTokens !== undefined && cached !== undefined && cached <= inputTokens ? cached : undefined }];
+            const written = count(attrs['gen_ai.usage.cache_creation.input_tokens']);
+            const valid = inputTokens !== undefined && (cached ?? 0) + (written ?? 0) <= inputTokens;
+            return [{ ...base, kind: 'model', model, inputTokens, outputTokens, durationMs: duration(end - start),
+                cachedTokens: valid ? cached : undefined, cacheWriteTokens: valid ? written : undefined }];
         }
         if (operation === 'invoke_agent') { return [{ ...base, kind: 'session', model }]; }
         return [];
     }
     snapshot(now = Date.now()): AgentSpan[] { this.prune(now); return [...this.spans.values()].map(span => ({ ...span })); }
-    clear(): void { this.spans.clear(); }
+    clear(): void { this.spans.clear(); this.compactions.reset(); }
     private prune(now: number): void {
         for (const [key, span] of this.spans) if (span.end < now - this.retentionMs) this.spans.delete(key);
         while (this.spans.size > 2000) this.spans.delete(this.spans.keys().next().value!);

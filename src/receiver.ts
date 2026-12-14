@@ -17,6 +17,7 @@ export class LocalReceiver {
     async start(port: number): Promise<void> {
         if (this.server) { throw new Error('The receiver is already started.'); }
         if (!Number.isInteger(port) || port < 0 || port > 65535) { throw new Error('Invalid receiver port.'); }
+        this.adapter.resetMetrics?.();
         const server = createServer({ connectionsCheckingInterval: 250 }, (req, res) => {
             res.setHeader('content-type', 'application/json');
             res.setHeader('cache-control', 'no-store');
@@ -27,7 +28,7 @@ export class LocalReceiver {
             const expected = Buffer.from(`Bearer ${this.token}`);
             const supplied = typeof auth === 'string' ? Buffer.from(auth) : Buffer.alloc(0);
             if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) { reject(401); return; }
-            if (req.method !== 'POST' || !['/v1/logs', '/v1/hooks'].includes(req.url ?? '')) { reject(404); return; }
+            if (req.method !== 'POST' || !['/v1/logs', '/v1/hooks', ...(this.adapter.decodeMetrics ? ['/v1/metrics'] : [])].includes(req.url ?? '')) { reject(404); return; }
             if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '') ||
                 (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')) { reject(415); return; }
             if (Number(req.headers['content-length']) > MAX_BODY) { reject(413); return; }
@@ -35,7 +36,8 @@ export class LocalReceiver {
             void this.read(req).then(body => {
                 if (res.destroyed) { return; }
                 const payload: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
-                const decoded = req.url === '/v1/logs' ? this.adapter.decodeLogs(payload, identity(this.token)) : this.adapter.decodeHookRecords(payload);
+                const identify = identity(this.token);
+                const decoded = req.url === '/v1/logs' ? this.adapter.decodeLogs(payload, identify) : req.url === '/v1/metrics' ? this.adapter.decodeMetrics!(payload, identify) : this.adapter.decodeHookRecords(payload);
                 const added = this.store.add(decoded);
                 res.setHeader('content-type', 'application/json');
                 res.end('{}'); if (added) { this.changed(); }

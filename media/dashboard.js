@@ -60,7 +60,7 @@
         ]) {
             byId(id).hidden = inline && state.setupTab === provider;
             const applied = provider === 'claude' ? saved?.configured : saved?.managed;
-            setupStatus(id, saved?.conflict ? conflictText : (applied ? 'Settings applied' : emptyText), applied && !saved?.conflict, saved?.conflict);
+            setupStatus(id, saved?.conflict ? conflictText : (saved?.needsUpdate ? 'Apply changes to update this integration.' : applied ? 'Settings applied' : emptyText), applied && !saved?.needsUpdate && !saved?.conflict, saved?.conflict);
         }
     }
     function updateNotice() {
@@ -252,6 +252,7 @@
         byId('latency-detail').title = threshold ? 'Warning above ' + latencyText(threshold) + ' (agent-usage-meter.latencyWarningMs)' : 'Latency warning disabled';
         set('file-detail', summary.warnings === undefined ? 'Not reported by this source' : t('{0} target observations', summary.targets.toLocaleString(state.locale)) + (source === 'all' ? ' · ' + t('Codex only') : ''));
         renderSplits(events);
+        const diagnostics = renderDiagnostics(events);
         const groups = new Map();
         for (const event of tools) {
             const name = event.tool || '(unspecified)';
@@ -261,8 +262,12 @@
         }
         byId('tools').replaceChildren(...[...groups].sort((a, b) => b[1].calls - a[1].calls).slice(0, 100).map(([name, g]) => {
             const average = g.samples ? format(g.duration / g.samples) + ' ms' : '—';
-            const toolRow = row([name, format(g.calls), format(g.errors), format(g.unknown), average]);
-            const latency = toolRow.lastElementChild;
+            const details = diagnostics.tools.find(group => group.tool === (name === '(unspecified)' ? '' : name));
+            const toolRow = row([name, format(g.calls), format(g.errors), format(g.unknown), average, latencyText(details?.latency.median), latencyText(details?.latency.p95), format(details?.inputBytes), format(details?.outputBytes)]);
+            for (const [index, samples] of [[7, details?.inputSamples], [8, details?.outputSamples]]) {
+                const cell = toolRow.cells[index]; cell.title = t('{0} of {1} calls', format(samples || 0), format(g.calls)); cell.setAttribute('aria-label', cell.textContent + ' · ' + cell.title); cell.tabIndex = 0;
+            }
+            const latency = toolRow.cells[4];
             latency.title = t('Average latency') + ': ' + average + ' · ' + (g.samples
                 ? t(g.samples === 1 ? '{0} measured call' : '{0} measured calls', format(g.samples)) : t('No latency samples'));
             latency.setAttribute('aria-label', latency.title); latency.tabIndex = 0;
@@ -271,20 +276,25 @@
         byId('empty').hidden = groups.size > 0; renderPie(groups); renderSparks(events); renderTraces();
         const modelGroups = new Map();
         for (const event of measured) {
-            const name = event.model || '(unspecified)';
-            const group = modelGroups.get(name) || { responses: 0, input: 0, output: 0, cached: 0, cachedSamples: 0 };
+            const name = event.model || '(unspecified)', key = JSON.stringify([event.adapter, name]);
+            const group = modelGroups.get(key) || { adapter: event.adapter, model: name, responses: 0, input: 0, output: 0, cached: 0, cachedSamples: 0 };
             group.responses++; group.input += event.inputTokens; group.output += event.outputTokens;
             if (event.cachedTokens !== undefined) { group.cached += event.cachedTokens; group.cachedSamples++; }
-            modelGroups.set(name, group);
+            modelGroups.set(key, group);
         }
-        byId('models').replaceChildren(...[...modelGroups].sort((a, b) => b[1].responses - a[1].responses).slice(0, 100)
-            .map(([name, g]) => {
+        const modelDetails = AgentUsageMeterActivity.usageDiagnostics(measured).models;
+        byId('models').replaceChildren(...[...modelGroups.values()].sort((a, b) => b.responses - a.responses).slice(0, 100)
+            .map(g => {
+                const detail = modelDetails.find(group => group.adapter === g.adapter && (group.model || '(unspecified)') === g.model);
                 const cached = g.cachedSamples ? format(g.cached) : '—';
-                const modelRow = row([name, format(g.responses), format(g.input), format(g.output), cached]);
-                const coverage = modelRow.lastElementChild;
-                coverage.title = t('Cached input') + ': ' + cached + ' · ' + (g.cachedSamples
-                    ? t(g.cachedSamples === 1 ? '{0} measured response' : '{0} measured responses', format(g.cachedSamples)) : t('No measured responses'));
-                coverage.setAttribute('aria-label', coverage.title); coverage.tabIndex = 0;
+                const modelRow = row([providerName(g.adapter), g.model, format(g.responses), format(g.input), format(g.output), cached, percentage(detail?.cacheRatio), format(detail?.cacheWriteTokens), money(detail?.costUsdMicros)]);
+                const cachedCell = modelRow.cells[5];
+                cachedCell.title = t('Cached input') + ': ' + cached + ' · ' + (g.cachedSamples ? t(g.cachedSamples === 1 ? '{0} measured response' : '{0} measured responses', format(g.cachedSamples)) : t('No measured responses'));
+                cachedCell.setAttribute('aria-label', cachedCell.title); cachedCell.tabIndex = 0;
+                for (const [index, samples] of [[6, detail?.cacheSamples], [7, detail?.cacheWriteSamples], [8, detail?.costSamples]]) {
+                    const cell = modelRow.cells[index]; cell.title = t('{0} of {1} responses', format(samples || 0), format(g.responses));
+                    cell.setAttribute('aria-label', cell.textContent + ' · ' + cell.title); cell.tabIndex = 0;
+                }
                 return modelRow;
             }));
         const requests = events.filter(event => event.kind === 'api');
@@ -334,7 +344,7 @@
         for (const event of events) { if (event.kind === 'web' && event.domain) domains.set(event.domain, (domains.get(event.domain) || 0) + 1); }
         byId('domains').replaceChildren(...[...domains].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([domain, total]) => row([domain, format(total)])));
         const tones = new Map([['success', 'positive'], ['approved', 'approved'], ['error', 'negative'], ['denied', 'negative'], ['sensitive-pattern', 'caution'], ['other', 'category'], ['unknown', 'neutral']]);
-        byId('recent').replaceChildren(...events.slice(-100).reverse().map(event => {
+        byId('recent').replaceChildren(...events.filter(event => event.kind !== 'compaction' || event.compactionCount > 0).slice(-100).reverse().map(event => {
             const status = event.fileCategory || event.decision || (event.kind === 'api' ? requestOutcome(event) : event.outcome) || 'unknown';
             const tr = row([
                 formatTime(event.timestamp), providerName(event.adapter), t(event.kind), event.tool || event.model || '—', status,
@@ -347,6 +357,68 @@
         }));
         renderChart(events);
     }
+    const percentage = value => value === undefined ? '—' : format(value) + '%';
+    const money = value => value === undefined ? '—' : new Intl.NumberFormat(state.locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value / 1e6);
+    function renderDiagnostics(events) {
+        const data = AgentUsageMeterActivity.usageDiagnostics(events);
+        set('cache-ratio', percentage(data.cacheRatio));
+        set('cache-coverage', t('{0} of {1} responses', format(data.cacheSamples), format(data.responses)));
+        set('request-largest', format(data.input.max));
+        set('request-coverage', t('{0} of {1} responses', format(data.input.samples), format(data.responses)));
+        set('reported-cost', money(data.costUsdMicros));
+        set('cost-coverage', t('{0} of {1} responses', format(data.costSamples), format(data.responses)));
+        set('compaction-total', format(data.compactionCount));
+        set('request-input-detail', t('Median {0} · P95 {1}', format(data.input.median), format(data.input.p95)));
+        set('attempt-detail', t('Highest reported attempt: {0}', format(data.highestAttempt)));
+        byId('latency-diagnostics').replaceChildren(...[['Tool calls', data.toolLatency], ['API requests', data.requestLatency]].map(([name, d]) => row([t(name), format(d.samples), latencyText(d.median), latencyText(d.p95)])));
+        byId('compactions').replaceChildren(...data.compactions.map(({ event, cacheBefore, cacheAfter }) => row([formatTime(event.timestamp), providerName(event.adapter), format(event.compactionCount), t(event.compactionType || 'unknown'), t(event.outcome || 'unknown'), format(event.preTokens), format(event.postTokens), percentage(cacheBefore), percentage(cacheAfter)])));
+        renderInputTrend(data.inputs);
+        return data;
+    }
+    let requestInputs = []; let activeInputId;
+    function renderInputTrend(inputs = requestInputs) {
+        requestInputs = inputs;
+        const chart = byId('input-trend');
+        const restoreFocus = chart.contains(document.activeElement);
+        if (!inputs.some(event => event.id === activeInputId)) activeInputId = inputs[0]?.id;
+        const nodes = [];
+        const width = Math.max(120, byId('input-trend').clientWidth || 600), right = width - 10, range = right - 42;
+        byId('input-trend').setAttribute('viewBox', '0 0 ' + width + ' 120');
+        if (inputs.length) {
+            const start = inputs[0].timestamp, end = inputs.at(-1).timestamp, max = Math.max(...inputs.map(event => event.inputTokens), 1);
+            nodes.push(svgNode('line', { x1: 42, y1: 96, x2: right, y2: 96, stroke: 'var(--line)' }));
+            nodes.push(svgNode('text', { x: 36, y: 16, 'text-anchor': 'end' }, compact(max)), svgNode('text', { x: 36, y: 99, 'text-anchor': 'end' }, '0'));
+            nodes.push(svgNode('text', { x: 42, y: 116 }, formatTime(start, true)), svgNode('text', { x: right, y: 116, 'text-anchor': 'end' }, formatTime(end, true)));
+            for (const [index, event] of inputs.entries()) {
+                const label = providerName(event.adapter) + ' · ' + formatTime(event.timestamp) + ' · ' + (event.model || '—') + ' · ' + t('Input tokens') + ': ' + format(event.inputTokens);
+                const point = svgNode('circle', { cx: start === end ? (42 + right) / 2 : 42 + range * (event.timestamp - start) / (end - start), cy: 96 - 82 * event.inputTokens / max, r: 3, class: 'input-dot', role: 'img', tabindex: event.id === activeInputId ? 0 : -1, 'data-index': index, 'aria-label': label });
+                point.append(svgNode('title', {}, label));
+                point.addEventListener('focus', () => {
+                    activeInputId = event.id;
+                    chart.querySelectorAll('.input-dot').forEach(dot => { dot.tabIndex = dot === point ? 0 : -1; });
+                    set('input-point-detail', label);
+                });
+                point.addEventListener('pointerenter', () => set('input-point-detail', label));
+                nodes.push(point);
+            }
+        } else nodes.push(svgNode('text', { x: width / 2, y: 60, 'text-anchor': 'middle' }, t('No measured responses')));
+        chart.replaceChildren(...nodes);
+        if (restoreFocus) chart.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+        else set('input-point-detail', inputs.length ? t('Hover or focus a dot for details. Use arrow keys to move between dots.') : '');
+    }
+    byId('input-trend').addEventListener('keydown', event => {
+        const point = event.target.closest('.input-dot');
+        if (!point || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const points = [...byId('input-trend').querySelectorAll('.input-dot')];
+        const index = Number(point.dataset.index);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1 : Math.max(0, Math.min(points.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+        points[next]?.focus({ preventScroll: true });
+    });
+    byId('input-trend').addEventListener('pointerleave', () => {
+        const focused = byId('input-trend').contains(document.activeElement) ? document.activeElement : undefined;
+        set('input-point-detail', focused?.getAttribute('aria-label') || (requestInputs.length ? t('Hover or focus a dot for details. Use arrow keys to move between dots.') : ''));
+    });
     function renderSplits(events) {
         const relevant = providers.filter(id => providerRunning(id) || state.events.some(event => event.adapter === id));
         const compare = source === 'all' && relevant.length > 1;
@@ -588,7 +660,7 @@
             const prefix = { codex: 'setup', copilot: 'assistant', claude: 'claude' }[selected];
             const button = byId(prefix + '-apply'); const running = providerRunning(selected);
             const configured = !!saved?.managed && saved.configured !== false;
-            const applying = !configured || hasDraft(selected);
+            const applying = !configured || saved.needsUpdate || hasDraft(selected);
             const label = !configured ? 'Apply and start' : applying ? running ? 'Apply changes' : 'Update and start' : running ? 'Stop collection' : 'Start collection';
             button.dataset.action = applying ? prefix + '-apply' : 'provider-toggle';
             button.dataset.running = String(running);
@@ -635,6 +707,7 @@
     setInterval(() => { if (!document.hidden) { renderChart(); renderSparks(chartEvents); } }, 60000);
     document.addEventListener('visibilitychange', () => { updateNotice(); if (!document.hidden) renderChart(); });
     new ResizeObserver(() => renderChart()).observe(byId('chart'));
+    new ResizeObserver(() => renderInputTrend()).observe(byId('input-trend'));
     function bindInfo(info) {
         const button = info.querySelector('button'); const body = info.querySelector('.info-body'); let pinned = false;
         const show = open => {
