@@ -64,9 +64,9 @@ History tests use temporary databases to check persistence, expiry, writer isola
 metadata redaction and safe export. Keep all locale catalogues and native manifest
 translations complete, and preserve placeholder arguments when updating wording.
 
-Pull requests run synthetic functional and browser checks and test the packaged
-extension in the declared minimum and stable VS Code releases. No agent account
-or publishing credentials are needed for these checks.
+Pull requests build the VSIX, run functional and browser checks against the
+compiled code, and test the same package in the declared minimum and stable VS Code
+releases. No agent account or publishing credentials are needed for these checks.
 
 ## Static checks and commit hooks
 

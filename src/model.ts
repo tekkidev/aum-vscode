@@ -15,6 +15,8 @@ export interface ActivityEvent {
     durationMs?: number;
     inputTokens?: number;
     outputTokens?: number;
+    reasoningTokens?: number;
+    firstTokenMs?: number;
     cachedTokens?: number;
     cacheWriteTokens?: number;
     costUsdMicros?: number;

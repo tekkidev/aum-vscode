@@ -15,18 +15,52 @@ function sum(values: number[]): number | undefined {
     const total = values.reduce((a, b) => a + b, 0);
     return Number.isSafeInteger(total) ? total : undefined;
 }
+function cacheReadSummary(events: readonly ActivityEvent[]) {
+    const reads = events.filter(e => e.inputTokens !== undefined && e.cachedTokens !== undefined && e.cachedTokens <= e.inputTokens);
+    const input = sum(reads.map(e => e.inputTokens!)), cached = sum(reads.map(e => e.cachedTokens!));
+    return { cacheSamples: reads.length, cacheInputTokens: input, cacheReadTokens: cached,
+        cacheRatio: input !== undefined && input > 0 && cached !== undefined ? 100 * cached / input : undefined };
+}
 function modelSummary(events: readonly ActivityEvent[]) {
+    const complete = events.filter(e => e.inputTokens !== undefined && e.outputTokens !== undefined);
     const input = events.filter(e => e.inputTokens !== undefined);
-    const reads = input.filter(e => e.cachedTokens !== undefined && e.cachedTokens! <= e.inputTokens!);
     const writes = input.filter(e => e.cacheWriteTokens !== undefined && e.cacheWriteTokens! + (e.cachedTokens ?? 0) <= e.inputTokens!);
-    const cacheInput = sum(reads.map(e => e.inputTokens!)), cached = sum(reads.map(e => e.cachedTokens!));
+    const cache = cacheReadSummary(events);
+    const reasoning = events.filter(e => e.reasoningTokens !== undefined && (e.outputTokens === undefined || e.reasoningTokens! <= e.outputTokens));
+    const paired = reasoning.filter(e => e.outputTokens !== undefined);
+    const reasoningOutput = sum(paired.map(e => e.outputTokens!));
+    const reasoningPart = sum(paired.map(e => e.reasoningTokens!));
     const costs = events.filter(e => e.costUsdMicros !== undefined);
-    return { responses: events.length, input: distribution(input.map(e => e.inputTokens!)),
-        cacheSamples: reads.length, cacheReadTokens: cached,
-        cacheRatio: cacheInput !== undefined && cacheInput > 0 && cached !== undefined ? 100 * cached / cacheInput : undefined,
+    return { responses: events.length, measuredResponses: complete.length, inputTokens: sum(complete.map(e => e.inputTokens!)), outputTokens: sum(complete.map(e => e.outputTokens!)), reasoningTokens: sum(reasoning.map(e => e.reasoningTokens!)), reasoningSamples: reasoning.length,
+        reasoningShare: reasoningOutput !== undefined && reasoningOutput > 0 && reasoningPart !== undefined ? 100 * reasoningPart / reasoningOutput : undefined,
+        reasoningShareSamples: paired.length, firstToken: distribution(events.filter(e => e.firstTokenMs !== undefined).map(e => e.firstTokenMs!)), input: distribution(input.map(e => e.inputTokens!)),
+        ...cache,
         cacheWriteTokens: sum(writes.map(e => e.cacheWriteTokens!)),
         cacheWriteSamples: writes.length, costSamples: costs.length,
         costUsdMicros: sum(costs.map(e => e.costUsdMicros!)) };
+}
+
+/** Weighted cache-read percentages in at most 24 intervals, with explicit gaps. */
+function cacheTimeline(events: readonly ActivityEvent[]) {
+    const measured = events.filter(e => e.inputTokens !== undefined && e.cachedTokens !== undefined && e.cachedTokens <= e.inputTokens);
+    if (!measured.length) return { start: undefined, end: undefined, series: [] };
+    const first = measured.reduce((min, e) => Math.min(min, e.timestamp), Infinity);
+    const last = measured.reduce((max, e) => Math.max(max, e.timestamp), -Infinity);
+    const step = Math.max(60000, Math.ceil((last - first + 1) / 23 / 60000) * 60000);
+    const start = Math.floor(first / step) * step;
+    const length = Math.floor((last - start) / step) + 1;
+    const groups = new Map<string, ActivityEvent[][]>();
+    for (const event of measured) {
+        const buckets = groups.get(event.adapter) ?? Array.from({ length }, () => [] as ActivityEvent[]);
+        buckets[Math.floor((event.timestamp - start) / step)]!.push(event);
+        groups.set(event.adapter, buckets);
+    }
+    return { start, end: start + length * step, series: [...groups].map(([adapter, buckets]) => ({ adapter,
+        points: buckets.map((bucket, index) => {
+            const summary = cacheReadSummary(bucket);
+            return { timestamp: start + index * step, end: start + (index + 1) * step, ratio: summary.cacheRatio,
+                samples: summary.cacheSamples, inputTokens: summary.cacheInputTokens, cachedTokens: summary.cacheReadTokens };
+        }) })) };
 }
 
 /** All diagnostics use the same filtered retained events as the main dashboard. */
@@ -61,7 +95,8 @@ export function usageDiagnostics(events: readonly ActivityEvent[]) {
         }),
         requestLatency: distribution(requestDurations.filter(e => e.durationMs !== undefined).map(e => e.durationMs!)),
         toolLatency: distribution(events.filter(e => e.kind === 'tool' && e.durationMs !== undefined).map(e => e.durationMs!)),
-        highestAttempt: events.filter(e => e.kind === 'api' && e.attempt !== undefined).reduce<number | undefined>((max, e) => max === undefined ? e.attempt : Math.max(max, e.attempt!), undefined),
+        cacheTimeline: cacheTimeline(models),
+        compactionOutcomes: (['success', 'error', 'unknown'] as const).map(outcome => ({ outcome, count: reported.filter(e => e.outcome === outcome).reduce((total, e) => total + e.compactionCount!, 0) })),
         compactionCount: reported.length ? reported.reduce((sum, e) => sum + e.compactionCount!, 0) : undefined,
         compactions: compactions.filter(e => (e.compactionCount ?? 0) > 0).sort((a, b) => b.timestamp - a.timestamp).slice(0, 50).map(event => {
             // Counter reports are intervals. Only individual events can be paired with session responses.

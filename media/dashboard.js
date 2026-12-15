@@ -36,7 +36,7 @@
     const preferences = vscode.getState() || {};
     let state = { events: [], running: false, demo: false };
     let setupRevision; let settingsWereOpen = false; let previousSettings; let draftRevision; let previousSetupTab;
-    let localStarted;
+    let localStarted; let targetFocus;
     function updateActiveTimer() {
         const start = Number(state.activeSince) || localStarted;
         const seconds = state.running && start ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
@@ -201,6 +201,12 @@
             byId('setup-restore').disabled = !!state.busy || !setup.managed || setup.conflict;
         } else { setupRevision = undefined; }
         updateTargetOptions();
+        if (targetFocus && state.setupTab === 'codex' && !state.busy && setup) {
+            const field = byId(targetFocus); targetFocus = undefined;
+            const focus = field.disabled ? document.querySelector('[name=observation][value=files]') : field;
+            focus.focus({ preventScroll: true });
+            focus.scrollIntoView({ block: 'center' });
+        }
         const assistant = state.assistantSetup;
         if (assistant) {
             for (const option of byId('assistant-mode').options) option.disabled = !assistant.supported.includes(option.value);
@@ -232,7 +238,6 @@
         const events = sourceEvents.filter(event => (!session || sessionKey(event) === session) &&
             (!query || `${event.tool || ''} ${event.model || ''} ${event.filePath || ''} ${event.domain || ''}`.toLowerCase().includes(query)));
         const tools = events.filter(event => event.kind === 'tool');
-        const measured = events.filter(event => event.kind === 'model' && event.inputTokens !== undefined && event.outputTokens !== undefined);
         const files = events.filter(event => event.kind === 'file');
         const summary = AgentUsageMeterActivity.usageSummary(events, source);
         if (!fileWarningsAvailable()) summary.warnings = undefined;
@@ -274,29 +279,18 @@
             return toolRow;
         }));
         byId('empty').hidden = groups.size > 0; renderPie(groups); renderSparks(events); renderTraces();
-        const modelGroups = new Map();
-        for (const event of measured) {
-            const name = event.model || '(unspecified)', key = JSON.stringify([event.adapter, name]);
-            const group = modelGroups.get(key) || { adapter: event.adapter, model: name, responses: 0, input: 0, output: 0, cached: 0, cachedSamples: 0 };
-            group.responses++; group.input += event.inputTokens; group.output += event.outputTokens;
-            if (event.cachedTokens !== undefined) { group.cached += event.cachedTokens; group.cachedSamples++; }
-            modelGroups.set(key, group);
-        }
-        const modelDetails = AgentUsageMeterActivity.usageDiagnostics(measured).models;
-        byId('models').replaceChildren(...[...modelGroups.values()].sort((a, b) => b.responses - a.responses).slice(0, 100)
-            .map(g => {
-                const detail = modelDetails.find(group => group.adapter === g.adapter && (group.model || '(unspecified)') === g.model);
-                const cached = g.cachedSamples ? format(g.cached) : '—';
-                const modelRow = row([providerName(g.adapter), g.model, format(g.responses), format(g.input), format(g.output), cached, percentage(detail?.cacheRatio), format(detail?.cacheWriteTokens), money(detail?.costUsdMicros)]);
-                const cachedCell = modelRow.cells[5];
-                cachedCell.title = t('Cached input') + ': ' + cached + ' · ' + (g.cachedSamples ? t(g.cachedSamples === 1 ? '{0} measured response' : '{0} measured responses', format(g.cachedSamples)) : t('No measured responses'));
-                cachedCell.setAttribute('aria-label', cachedCell.title); cachedCell.tabIndex = 0;
-                for (const [index, samples] of [[6, detail?.cacheSamples], [7, detail?.cacheWriteSamples], [8, detail?.costSamples]]) {
-                    const cell = modelRow.cells[index]; cell.title = t('{0} of {1} responses', format(samples || 0), format(g.responses));
-                    cell.setAttribute('aria-label', cell.textContent + ' · ' + cell.title); cell.tabIndex = 0;
-                }
-                return modelRow;
-            }));
+        byId('models').replaceChildren(...diagnostics.models.sort((a, b) => b.responses - a.responses).slice(0, 100).map(detail => {
+            const cached = format(detail.cacheReadTokens);
+            const modelRow = row([providerName(detail.adapter), detail.model || '(unspecified)', t('{0} of {1} responses', format(detail.measuredResponses), format(detail.responses)), format(detail.inputTokens), format(detail.outputTokens), format(detail.reasoningTokens), latencyText(detail.firstToken.median) + ' / ' + latencyText(detail.firstToken.p95), cached, percentage(detail.cacheRatio), format(detail.cacheWriteTokens), money(detail.costUsdMicros)]);
+            const cachedCell = modelRow.cells[7];
+            cachedCell.title = t('Cached input') + ': ' + cached + ' · ' + (detail.cacheSamples ? t(detail.cacheSamples === 1 ? '{0} measured response' : '{0} measured responses', format(detail.cacheSamples)) : t('No measured responses'));
+            cachedCell.setAttribute('aria-label', cachedCell.title); cachedCell.tabIndex = 0;
+            for (const [index, samples] of [[5, detail.reasoningSamples], [6, detail.firstToken.samples], [8, detail.cacheSamples], [9, detail.cacheWriteSamples], [10, detail.costSamples]]) {
+                const cell = modelRow.cells[index]; cell.title = t('{0} of {1} responses', format(samples), format(detail.responses));
+                cell.setAttribute('aria-label', cell.textContent + ' · ' + cell.title); cell.tabIndex = 0;
+            }
+            return modelRow;
+        }));
         const requests = events.filter(event => event.kind === 'api');
         const failedRequests = requests.filter(event => requestOutcome(event) === 'error');
         const unknownRequests = requests.filter(event => requestOutcome(event) === 'unknown');
@@ -333,13 +327,23 @@
         const targets = new Map();
         for (const event of files) {
             const target = event.filePath || (event.fileCategory === 'sensitive-pattern' ? '(sensitive target)' : '(name not collected)');
-            const folder = event.filePath ? event.targetType === 'directory' ? event.filePath : event.filePath.includes('/') ? event.filePath.slice(0, event.filePath.lastIndexOf('/')) : '.' : '—';
+            const parent = event.filePath?.includes('/') ? event.filePath.slice(0, event.filePath.lastIndexOf('/')) || '/' : '.';
+            const folder = event.filePath ? event.targetType === 'directory' ? event.filePath : /^[a-z]:$/i.test(parent) ? parent + '/' : parent : '—';
             const type = event.targetType === 'directory' ? 'directory' : event.fileType || 'file';
             const operation = event.operation || 'unknown'; const key = JSON.stringify([target, folder, type, operation]);
-            const group = targets.get(key) || { target, folder, type, operation, count: 0 }; group.count++; targets.set(key, group);
+            const group = targets.get(key) || { target, folder, type, operation, count: 0, warning: false };
+            group.count++; group.warning ||= event.fileCategory === 'sensitive-pattern'; targets.set(key, group);
         }
         byId('targets').replaceChildren(...[...targets.values()].sort((a, b) => b.count - a.count).slice(0, 100)
-            .map(g => row([g.target, g.folder, t(g.type), t(g.operation), format(g.count)])));
+            .map(g => {
+                const tr = row([g.target, g.folder, t(g.type), t(g.operation), format(g.count)]);
+                if (g.warning) {
+                    tr.className = 'observation-row caution';
+                    const badge = document.createElement('span'); badge.className = 'event-status caution'; badge.textContent = t('sensitive-pattern');
+                    tr.cells[0].append(document.createTextNode(' '), badge);
+                }
+                return tr;
+            }));
         const domains = new Map();
         for (const event of events) { if (event.kind === 'web' && event.domain) domains.set(event.domain, (domains.get(event.domain) || 0) + 1); }
         byId('domains').replaceChildren(...[...domains].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([domain, total]) => row([domain, format(total)])));
@@ -359,21 +363,109 @@
     }
     const percentage = value => value === undefined ? '—' : format(value) + '%';
     const money = value => value === undefined ? '—' : new Intl.NumberFormat(state.locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value / 1e6);
+    const coverage = (samples, responses) => samples ? t('{0} of {1} responses', format(samples), format(responses)) : t('No measured responses');
     function renderDiagnostics(events) {
         const data = AgentUsageMeterActivity.usageDiagnostics(events);
         set('cache-ratio', percentage(data.cacheRatio));
-        set('cache-coverage', t('{0} of {1} responses', format(data.cacheSamples), format(data.responses)));
+        set('cache-coverage', coverage(data.cacheSamples, data.responses));
         set('request-largest', format(data.input.max));
-        set('request-coverage', t('{0} of {1} responses', format(data.input.samples), format(data.responses)));
+        set('request-coverage', coverage(data.input.samples, data.responses));
         set('reported-cost', money(data.costUsdMicros));
-        set('cost-coverage', t('{0} of {1} responses', format(data.costSamples), format(data.responses)));
+        set('cost-coverage', coverage(data.costSamples, data.responses));
         set('compaction-total', format(data.compactionCount));
         set('request-input-detail', t('Median {0} · P95 {1}', format(data.input.median), format(data.input.p95)));
-        set('attempt-detail', t('Highest reported attempt: {0}', format(data.highestAttempt)));
-        byId('latency-diagnostics').replaceChildren(...[['Tool calls', data.toolLatency], ['API requests', data.requestLatency]].map(([name, d]) => row([t(name), format(d.samples), latencyText(d.median), latencyText(d.p95)])));
-        byId('compactions').replaceChildren(...data.compactions.map(({ event, cacheBefore, cacheAfter }) => row([formatTime(event.timestamp), providerName(event.adapter), format(event.compactionCount), t(event.compactionType || 'unknown'), t(event.outcome || 'unknown'), format(event.preTokens), format(event.postTokens), percentage(cacheBefore), percentage(cacheAfter)])));
+        renderLatency(data);
+        byId('compactions').replaceChildren(...data.compactions.map(({ event, cacheBefore, cacheAfter }) => row([formatTime(event.timestamp), providerName(event.adapter), format(event.compactionCount), t(event.compactionType || 'unknown'), t(event.outcome || 'unknown'), latencyText(event.durationMs), format(event.preTokens), format(event.postTokens), percentage(cacheBefore), percentage(cacheAfter)])));
+        set('reasoning-total', format(data.reasoningTokens));
+        set('reasoning-detail', coverage(data.reasoningSamples, data.responses));
+        const reasoning = byId('reasoning-share');
+        reasoning.hidden = data.reasoningShare === undefined;
+        if (data.reasoningShare === undefined) { reasoning.removeAttribute('aria-valuenow'); reasoning.removeAttribute('aria-valuetext'); }
+        else {
+            reasoning.setAttribute('aria-valuenow', data.reasoningShare);
+            reasoning.setAttribute('aria-valuetext', percentage(data.reasoningShare) + ' · ' + t('{0} of {1} responses', format(data.reasoningShareSamples), format(data.responses)));
+            reasoning.firstElementChild.style.width = data.reasoningShare + '%';
+        }
+        set('reasoning-share-label', percentage(data.reasoningShare));
+        byId('reasoning-share-label').parentElement.hidden = data.reasoningShare === undefined;
+        renderCompactionOutcomes(data);
+        renderCacheTrend(data.cacheTimeline);
         renderInputTrend(data.inputs);
         return data;
+    }
+    function renderLatency(data) {
+        const series = [['Tool calls', data.toolLatency], ['API requests', data.requestLatency], ['Time to first token', data.firstToken]];
+        const max = Math.max(...series.map(([, d]) => d.p95 ?? 0));
+        const position = value => max && value !== undefined ? 100 * value / max : 0;
+        byId('latency-diagnostics').replaceChildren(...series.map(([name, d]) => {
+            const item = document.createElement('li');
+            const heading = document.createElement('div'); heading.className = 'latency-name';
+            const label = document.createElement('span'); label.textContent = t(name);
+            const samples = document.createElement('span'); samples.textContent = d.samples ? t('Samples') + ': ' + format(d.samples) : '—'; samples.title = t('Samples'); samples.setAttribute('aria-label', t('Samples') + ': ' + format(d.samples));
+            heading.append(label, samples);
+            const values = document.createElement('div'); values.className = 'latency-values'; values.hidden = d.samples === 0;
+            for (const [title, value] of [['Median', d.median], ['P95', d.p95]]) {
+                const reading = document.createElement('span'); reading.textContent = latencyText(value); reading.setAttribute('aria-label', t(title) + ': ' + latencyText(value)); values.append(reading);
+            }
+            const bar = document.createElement('div'); bar.className = 'latency-track'; bar.hidden = d.samples === 0; bar.setAttribute('aria-hidden', 'true');
+            const median = document.createElement('span'); median.className = 'latency-median'; median.style.width = position(d.median) + '%';
+            const p95 = document.createElement('span'); p95.className = 'latency-p95'; p95.style.left = position(d.p95) + '%';
+            bar.append(median, p95); item.append(heading, values, bar); return item;
+        }));
+        set('latency-scale', max ? '0–' + latencyText(max) : '');
+    }
+    function renderCompactionOutcomes(data) {
+        const root = byId('compaction-outcomes');
+        root.hidden = !data.compactionCount;
+        const bar = document.createElement('div'); bar.className = 'outcome-bar'; bar.setAttribute('aria-hidden', 'true');
+        const legend = document.createElement('ul'); legend.className = 'outcome-legend';
+        for (const group of data.compactionOutcomes.filter(group => group.count > 0)) {
+            const segment = document.createElement('span'); segment.className = group.outcome;
+            segment.style.width = (data.compactionCount ? 100 * group.count / data.compactionCount : 0) + '%';
+            bar.append(segment);
+            const item = document.createElement('li'); item.className = group.outcome;
+            item.textContent = t(group.outcome) + ': ' + (data.compactionCount === undefined ? '—' : format(group.count)); legend.append(item);
+        }
+        root.replaceChildren(bar, legend);
+    }
+    function pointDetail(id, text = '') { set(id, text); byId(id).hidden = !text; }
+    let activeCacheId; let cacheTimeline = { series: [] };
+    function renderCacheTrend(data = cacheTimeline) {
+        cacheTimeline = data;
+        const chart = byId('cache-trend'), focused = chart.contains(document.activeElement);
+        const width = Math.max(120, chart.getBoundingClientRect().width || 900), left = 44, right = 16, top = 12, bottom = 122;
+        const height = width < 420 && data.end - data.start >= 86400000 ? 170 : 150;
+        chart.style.height = height + 'px'; chart.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        const timeLabel = value => (data.end - data.start >= 86400000 ? new Date(value).toLocaleDateString(state.locale, { month: 'short', day: 'numeric' }) + ' ' : '') + formatTime(value, true);
+        const x = time => left + (time - data.start) / Math.max(60000, data.end - data.start) * (width - left - right);
+        const y = ratio => bottom - ratio / 100 * (bottom - top);
+        const nodes = [0, 50, 100].flatMap(ratio => [svgNode('line', { x1: left, x2: width - right, y1: y(ratio), y2: y(ratio), class: 'cache-grid' }), svgNode('text', { x: left - 8, y: y(ratio) + 4, 'text-anchor': 'end' }, ratio + '%')]);
+        const points = data.series.flatMap(series => series.points.filter(point => point.ratio !== undefined).map(point => ({ ...point, adapter: series.adapter, id: series.adapter + ':' + point.timestamp })));
+        if (!points.some(point => point.id === activeCacheId)) activeCacheId = points[0]?.id;
+        let index = 0;
+        const legend = [];
+        for (const series of data.series) {
+            let path = '', connected = false;
+            for (const point of series.points) {
+                if (point.ratio === undefined) { connected = false; continue; }
+                path += (connected ? ' L ' : ' M ') + x((point.timestamp + point.end) / 2) + ' ' + y(point.ratio); connected = true;
+            }
+            nodes.push(svgNode('path', { d: path, class: 'cache-line ' + series.adapter }));
+            for (const point of points.filter(point => point.adapter === series.adapter)) {
+                const label = t('{0} · {1}–{2} · Cache read {3} · {4}', providerName(point.adapter), timeLabel(point.timestamp), timeLabel(point.end), percentage(point.ratio), t(point.samples === 1 ? '{0} measured response' : '{0} measured responses', format(point.samples)));
+                const dot = svgNode('circle', { cx: x((point.timestamp + point.end) / 2), cy: y(point.ratio), r: 3.5, class: 'cache-point ' + point.adapter, role: 'img', tabindex: point.id === activeCacheId ? 0 : -1, 'data-index': index++, 'aria-label': label });
+                dot.append(svgNode('title', {}, label));
+                dot.addEventListener('focus', () => { activeCacheId = point.id; chart.querySelectorAll('.cache-point').forEach(item => { item.tabIndex = item === dot ? 0 : -1; }); pointDetail('cache-point-detail', label); });
+                dot.addEventListener('pointerenter', () => pointDetail('cache-point-detail', label)); nodes.push(dot);
+            }
+            if (series.points.some(point => point.ratio !== undefined)) { const item = document.createElement('li'); item.className = series.adapter; item.textContent = providerName(series.adapter); legend.push(item); }
+        }
+        if (points.length) {
+            nodes.push(svgNode('text', { x: left, y: 146 }, timeLabel(data.start)), svgNode('text', { x: width - right, y: height - 4, 'text-anchor': 'end' }, timeLabel(data.end)));
+        } else nodes.push(svgNode('text', { x: width / 2, y: 68, 'text-anchor': 'middle' }, t('No cache measurements')));
+        chart.replaceChildren(...nodes); byId('cache-trend-legend').replaceChildren(...legend);
+        if (focused) chart.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+        else pointDetail('cache-point-detail');
     }
     let requestInputs = []; let activeInputId;
     function renderInputTrend(inputs = requestInputs) {
@@ -396,28 +488,35 @@
                 point.addEventListener('focus', () => {
                     activeInputId = event.id;
                     chart.querySelectorAll('.input-dot').forEach(dot => { dot.tabIndex = dot === point ? 0 : -1; });
-                    set('input-point-detail', label);
+                    pointDetail('input-point-detail', label);
                 });
-                point.addEventListener('pointerenter', () => set('input-point-detail', label));
+                point.addEventListener('pointerenter', () => pointDetail('input-point-detail', label));
                 nodes.push(point);
             }
         } else nodes.push(svgNode('text', { x: width / 2, y: 60, 'text-anchor': 'middle' }, t('No measured responses')));
         chart.replaceChildren(...nodes);
         if (restoreFocus) chart.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
-        else set('input-point-detail', inputs.length ? t('Hover or focus a dot for details. Use arrow keys to move between dots.') : '');
+        else pointDetail('input-point-detail');
     }
-    byId('input-trend').addEventListener('keydown', event => {
-        const point = event.target.closest('.input-dot');
-        if (!point || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-        event.preventDefault();
-        const points = [...byId('input-trend').querySelectorAll('.input-dot')];
-        const index = Number(point.dataset.index);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1 : Math.max(0, Math.min(points.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
-        points[next]?.focus({ preventScroll: true });
+    function installPointNavigation(id, selector) {
+        byId(id).addEventListener('keydown', event => {
+            const point = event.target.closest(selector);
+            if (!point || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault(); const points = [...byId(id).querySelectorAll(selector)]; const index = Number(point.dataset.index);
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1 : Math.max(0, Math.min(points.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+            points[next]?.focus({ preventScroll: true });
+        });
+    }
+    installPointNavigation('input-trend', '.input-dot');
+    installPointNavigation('cache-trend', '.cache-point');
+    for (const [id, detail] of [['input-trend', 'input-point-detail'], ['cache-trend', 'cache-point-detail']]) byId(id).addEventListener('focusout', event => { if (!byId(id).contains(event.relatedTarget)) pointDetail(detail); });
+    byId('cache-trend').addEventListener('pointerleave', () => {
+        const focused = byId('cache-trend').contains(document.activeElement) ? document.activeElement : undefined;
+        pointDetail('cache-point-detail', focused?.getAttribute('aria-label'));
     });
     byId('input-trend').addEventListener('pointerleave', () => {
         const focused = byId('input-trend').contains(document.activeElement) ? document.activeElement : undefined;
-        set('input-point-detail', focused?.getAttribute('aria-label') || (requestInputs.length ? t('Hover or focus a dot for details. Use arrow keys to move between dots.') : ''));
+        pointDetail('input-point-detail', focused?.getAttribute('aria-label'));
     });
     function renderSplits(events) {
         const relevant = providers.filter(id => providerRunning(id) || state.events.some(event => event.adapter === id));
@@ -444,17 +543,20 @@
     function renderPie(groups) {
         const sorted = [...groups].sort((a, b) => b[1].calls - a[1].calls);
         const total = sorted.reduce((sum, [, group]) => sum + group.calls, 0);
-        const slices = sorted.slice(0, 5).map(([name, group]) => ({ name, calls: group.calls }));
-        const other = sorted.slice(5).reduce((sum, [, group]) => sum + group.calls, 0);
-        if (other) slices.push({ name: t('Other'), calls: other });
+        const maxSlices = 10;
+        const individual = sorted.length <= maxSlices ? sorted.length : maxSlices - 1;
+        const slices = sorted.slice(0, individual).map(([name, group]) => ({ name, calls: group.calls }));
+        const other = sorted.slice(individual).reduce((sum, [, group]) => sum + group.calls, 0);
+        if (other) slices.push({ name: t('Other'), calls: other, other: true });
         const svg = byId('tool-pie'); const nodes = []; let offset = 0;
         const circumference = 2 * Math.PI * 57;
         nodes.push(svgNode('circle', { cx: 80, cy: 80, r: 57, class: 'pie-base' }));
         byId('pie-legend').replaceChildren(...slices.map((slice, index) => {
             const length = slice.calls / total * circumference;
-            const arc = svgNode('circle', { cx: 80, cy: 80, r: 57, class: 'pie-slice slice-' + index, 'stroke-dasharray': length + ' ' + circumference, 'stroke-dashoffset': -offset, transform: 'rotate(-90 80 80)' });
+            const color = slice.other ? 'slice-other' : 'slice-' + index;
+            const arc = svgNode('circle', { cx: 80, cy: 80, r: 57, class: 'pie-slice ' + color, 'stroke-dasharray': length + ' ' + circumference, 'stroke-dashoffset': -offset, transform: 'rotate(-90 80 80)' });
             arc.append(svgNode('title', {}, slice.name + ': ' + format(slice.calls) + ' calls')); nodes.push(arc); offset += length;
-            const li = document.createElement('li'); const mark = document.createElement('span'); mark.className = 'pie-key slice-' + index;
+            const li = document.createElement('li'); const mark = document.createElement('span'); mark.className = 'pie-key ' + color;
             const name = document.createElement('span'); name.textContent = slice.name; name.title = slice.name;
             const count = document.createElement('span'); count.textContent = format(slice.calls); li.append(mark, name, count); return li;
         }));
@@ -680,10 +782,27 @@
         for (const event of ['input', 'change']) byId(id).addEventListener(event, () => reportDraft(panel));
     }
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
+        if (button.dataset.targetFocus) targetFocus = button.dataset.targetFocus;
         if (state.settingsOpen) reportDraft('settings'); else if (state.setupTab) reportDraft(state.setupTab);
-        const options = button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: { path: byId('claude-config-path').value }, mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? { path: byId('claude-config-path').value } : undefined;
+        const options = button.dataset.action === 'setup-tab' ? { provider: button.dataset.provider } : button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: { path: byId('claude-config-path').value }, mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? { path: byId('claude-config-path').value } : undefined;
         vscode.postMessage({ type: 'action', action: button.dataset.action, options });
     }));
+    let escapeClose;
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || state.busy) return;
+        const action = state.settingsOpen ? 'settings-close' : state.setupTab ? 'setup-close' : state.aboutOpen ? 'about-close' : undefined;
+        if (!action) return;
+        const close = document.querySelector('[data-action="' + action + '"]');
+        if (close && !close.disabled) { event.preventDefault(); event.stopPropagation(); escapeClose = close; }
+    });
+    document.addEventListener('keyup', event => {
+        if (event.key !== 'Escape' || !escapeClose) return;
+        const close = escapeClose; escapeClose = undefined;
+        event.preventDefault(); event.stopPropagation();
+        // Open confirmation after release so the same Escape cannot dismiss it in older editors.
+        if (!state.busy && !close.disabled && !close.closest('[hidden]')) close.click();
+    });
+    window.addEventListener('blur', () => { escapeClose = undefined; });
     const providerTabs = [...document.querySelectorAll('[data-setup-provider]')];
     providerTabs.forEach((tab, index) => {
         tab.addEventListener('click', () => { if (state.setupTab) reportDraft(state.setupTab); vscode.postMessage({ type: 'action', action: 'setup-tab', options: { provider: tab.dataset.setupProvider } }); });
@@ -708,6 +827,7 @@
     document.addEventListener('visibilitychange', () => { updateNotice(); if (!document.hidden) renderChart(); });
     new ResizeObserver(() => renderChart()).observe(byId('chart'));
     new ResizeObserver(() => renderInputTrend()).observe(byId('input-trend'));
+    new ResizeObserver(() => renderCacheTrend()).observe(byId('cache-trend'));
     function bindInfo(info) {
         const button = info.querySelector('button'); const body = info.querySelector('.info-body'); let pinned = false;
         const show = open => {
@@ -715,9 +835,10 @@
             if (open) { info.classList.remove('align-start'); if (body.getBoundingClientRect().left < 12) info.classList.add('align-start'); }
         };
         button.addEventListener('click', () => { pinned = !pinned; show(pinned); });
-        info.addEventListener('pointerenter', () => show(true)); info.addEventListener('pointerleave', () => { if (!pinned) show(false); });
-        button.addEventListener('focus', () => show(true)); button.addEventListener('blur', () => { pinned = false; show(false); });
-        button.addEventListener('keydown', event => { if (event.key === 'Escape') { pinned = false; show(false); } });
+        info.addEventListener('pointerenter', () => show(true)); info.addEventListener('pointerleave', () => { if (!pinned && !info.contains(document.activeElement)) show(false); });
+        info.addEventListener('focusin', () => show(true));
+        info.addEventListener('focusout', event => { if (!info.contains(event.relatedTarget)) { pinned = false; show(false); } });
+        info.addEventListener('keydown', event => { if (event.key === 'Escape' && !body.hidden) { event.preventDefault(); event.stopPropagation(); pinned = false; button.focus(); show(false); } });
     }
     document.querySelectorAll('.info').forEach(bindInfo);
     vscode.postMessage({ type: 'ready' }); render();

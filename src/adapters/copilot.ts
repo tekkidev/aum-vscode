@@ -60,7 +60,11 @@ export class CopilotAdapter {
             const cached = count(attrs['gen_ai.usage.cache_read.input_tokens']);
             const written = count(attrs['gen_ai.usage.cache_creation.input_tokens']);
             const valid = inputTokens !== undefined && (cached ?? 0) + (written ?? 0) <= inputTokens;
-            return [{ ...base, kind: 'model', model, inputTokens, outputTokens, durationMs: duration(end - start),
+            const reasoning = count(attrs['gen_ai.usage.reasoning.output_tokens'] ?? attrs['gen_ai.usage.reasoning_tokens']);
+            const firstTokenMs = duration(attrs['copilot_chat.time_to_first_token']);
+            return [{ ...base, kind: 'model', model, inputTokens, outputTokens,
+                reasoningTokens: reasoning !== undefined && (outputTokens === undefined || reasoning <= outputTokens) ? reasoning : undefined,
+                firstTokenMs: firstTokenMs !== undefined && firstTokenMs <= end - start ? firstTokenMs : undefined, durationMs: duration(end - start),
                 cachedTokens: valid ? cached : undefined, cacheWriteTokens: valid ? written : undefined }];
         }
         if (operation === 'invoke_agent') { return [{ ...base, kind: 'session', model }]; }

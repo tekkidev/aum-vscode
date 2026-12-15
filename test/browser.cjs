@@ -195,6 +195,31 @@ async function main() {
         assert.equal(await page.locator('.spark').count(), 6); assert.ok(await page.locator('.spark rect').count() > 0);
         assert.equal(await page.locator('#tool-pie .pie-slice').count(), 3);
         assert.match(await page.locator('#pie-legend').innerText(), /read_file/);
+        {
+            const previous = await page.evaluate(() => window.latestSyntheticState);
+            const ringNow = await page.evaluate(() => Date.now());
+            for (const count of [8, 10, 11, 101]) {
+                const groups = Array.from({ length: count }, (_, i) => ({ tool: 'synthetic_tool_' + i, calls: i % 3 + 1 }));
+                const events = groups.flatMap(({ tool, calls }, i) => Array.from({ length: calls }, (_, j) => ({ id: 'ring-' + i + '-' + j, adapter: 'codex', kind: 'tool', tool, timestamp: ringNow, outcome: 'success' })));
+                await notify({ ...previous, events });
+                assert.equal(await page.locator('#tool-pie .pie-slice').count(), Math.min(count, 10));
+                const values = await page.locator('#pie-legend li > span:last-child').allTextContents();
+                assert.equal(values.reduce((total, value) => total + Number(value), 0), events.length, 'Every tool call contributes to the ring.');
+                const other = page.locator('#pie-legend li').filter({ hasText: /^Other/ });
+                assert.equal(await other.count(), count > 10 ? 1 : 0, 'Show all tools up to ten, then aggregate the smaller groups.');
+                if (count > 10) {
+                    const largest = groups.map(group => group.calls).sort((a, b) => b - a).slice(0, 9).reduce((sum, value) => sum + value, 0);
+                    assert.equal(Number(await other.locator('span').last().innerText()), events.length - largest);
+                    assert.equal(await page.locator('#tool-pie .slice-other').count(), 1);
+                } else {
+                    const colors = await page.locator('#tool-pie .pie-slice').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).stroke));
+                    assert.equal(new Set(colors).size, count, 'Each tool has its own ring color.');
+                }
+                const circumference = await page.locator('#tool-pie .pie-slice').evaluateAll(nodes => nodes.reduce((sum, node) => sum + Number(node.getAttribute('stroke-dasharray').split(' ')[0]), 0));
+                assert.ok(Math.abs(circumference - 2 * Math.PI * 57) < 0.000001, 'Ring segments cover all calls without dropping small tools.');
+            }
+            await notify(previous);
+        }
         await page.locator('[aria-controls=model-help]').click(); assert.equal(await page.locator('#model-help').isVisible(), true);
         await page.locator('[aria-controls=model-help]').press('Escape');
         assert.equal(await page.locator('#token-detail').innerText(), '12 measured responses');
@@ -211,7 +236,7 @@ async function main() {
             await notify({ type: 'state', events: models });
             for (const [name, text, detail] of [['partial-cache', '40', '1 measured response'], ['zero-cache', '0', '1 measured response'], ['missing-cache', '—', 'No measured responses']]) {
                 const row = page.locator('#models tr').filter({ has: page.locator('td:nth-child(2)', { hasText: name }) });
-                const cell = row.locator('td').nth(5); assert.equal(await cell.innerText(), text);
+                const cell = row.locator('td').nth(7); assert.equal(await cell.innerText(), text);
                 assert.ok((await cell.getAttribute('title')).includes(detail));
                 assert.equal(await cell.getAttribute('aria-label'), await cell.getAttribute('title'));
                 await cell.focus(); assert.equal(await cell.evaluate(node => node === document.activeElement), true);
@@ -238,9 +263,9 @@ async function main() {
         {
             const previous = await page.evaluate(() => window.latestSyntheticState), now = Date.now();
             const events = [
-                { id: 'diag-before', adapter: 'claude', kind: 'model', session: 'diag-session', timestamp: now - 2000, model: 'example-model', inputTokens: 100, outputTokens: 10, cachedTokens: 80, cacheWriteTokens: 10, costUsdMicros: 500 },
+                { id: 'diag-before', adapter: 'claude', kind: 'model', session: 'diag-session', timestamp: now - 2000, model: 'example-model', inputTokens: 100, outputTokens: 10, reasoningTokens: 4, firstTokenMs: 25, cachedTokens: 80, cacheWriteTokens: 10, costUsdMicros: 500 },
                 { id: 'diag-compaction', adapter: 'claude', kind: 'compaction', session: 'diag-session', timestamp: now - 1000, compactionCount: 1, compactionType: 'auto', preTokens: 100, postTokens: 20, outcome: 'success' },
-                { id: 'diag-after', adapter: 'claude', kind: 'model', session: 'diag-session', timestamp: now, model: 'example-model', inputTokens: 100, outputTokens: 10, cachedTokens: 20, cacheWriteTokens: 30, costUsdMicros: 500 },
+                { id: 'diag-after', adapter: 'claude', kind: 'model', session: 'diag-session', timestamp: now, model: 'example-model', inputTokens: 100, outputTokens: 10, reasoningTokens: 2, firstTokenMs: 75, cachedTokens: 20, cacheWriteTokens: 30, costUsdMicros: 500 },
                 { id: 'diag-other', adapter: 'codex', kind: 'model', timestamp: now, inputTokens: 1000, outputTokens: 1 },
                 { id: 'diag-tool', adapter: 'claude', kind: 'tool', timestamp: now, tool: 'Read', durationMs: 11, toolInputBytes: 32, toolOutputBytes: 1024 },
                 { id: 'diag-api', adapter: 'claude', kind: 'api', timestamp: now, durationMs: 100, attempt: 2 }
@@ -251,12 +276,29 @@ async function main() {
             assert.equal(await page.locator('#request-largest').innerText(), '1,000');
             assert.equal(await page.locator('#reported-cost').innerText(), '$0.001');
             assert.equal(await page.locator('#compaction-total').innerText(), '1');
-        await page.locator('#usage-diagnostics details summary').click();
-        const compactionNote = page.locator('#usage-diagnostics .compaction-notice');
-        assert.equal(await compactionNote.isVisible(), true);
-        assert.equal(await compactionNote.locator('.icon').count(), 1);
-        assert.match(await compactionNote.innerText(), /Counters show increases after a baseline/);
-        await page.locator('#usage-diagnostics details summary').click();
+            assert.equal(await page.locator('#reasoning-total').innerText(), '6');
+            assert.equal(await page.locator('#reasoning-detail').innerText(), '2 of 3 responses');
+            assert.equal(await page.locator('#reasoning-share').getAttribute('aria-valuenow'), '30');
+            assert.equal(await page.locator('#cache-trend .cache-point').count() >= 1, true);
+            assert.match(await page.locator('#latency-diagnostics').innerText(), /Time to first token.*Samples: 2.*50 ms.*75 ms/s);
+            const timingBars = page.locator('#latency-diagnostics li');
+            assert.equal(await timingBars.nth(0).locator('.latency-median').evaluate(node => node.style.width), '11%');
+            assert.equal(await timingBars.nth(1).locator('.latency-median').evaluate(node => node.style.width), '100%');
+            assert.equal(await timingBars.nth(2).locator('.latency-median').evaluate(node => node.style.width), '50%');
+            assert.equal(await timingBars.nth(2).locator('.latency-p95').evaluate(node => node.style.left), '75%');
+            assert.equal(await page.locator('#cache-point-detail').isVisible(), false);
+            const cachePoint = page.locator('#cache-trend .cache-point').first(); await cachePoint.focus();
+            assert.match(await page.locator('#cache-point-detail').innerText(), /Claude Code.*Cache read/);
+            await notify({ type: 'state', events, locale: 'en', messages: {} });
+            assert.equal(await page.locator('#cache-trend .cache-point').first().evaluate(node => node === document.activeElement), true);
+
+            const compactionInfo = page.locator('[aria-controls=compaction-help]');
+            await compactionInfo.click();
+            assert.equal(await page.locator('#compaction-help').isVisible(), true);
+            assert.equal(await compactionInfo.locator('.icon').count(), 1);
+            assert.match(await page.locator('#compaction-help').innerText(), /Counters show increases after a baseline/);
+            await compactionInfo.press('Escape');
+            assert.equal(await page.locator('#compaction-help').isVisible(), false);
             assert.equal(await page.locator('#input-trend .input-dot').count(), 3);
             assert.equal(await page.locator('#input-trend [tabindex="0"]').count(), 1);
             const firstPoint = page.locator('#input-trend .input-dot').first();
@@ -270,16 +312,37 @@ async function main() {
             assert.match(await page.locator('#input-point-detail').innerText(), /Codex/);
             await page.keyboard.press('Home');
             assert.equal(await firstPoint.evaluate(node => node === document.activeElement), true);
+            assert.equal(await page.locator('#input-trend-help').isVisible(), false);
+            await page.locator('[aria-controls=input-trend-help]').click();
             assert.match(await page.locator('#input-trend-help').innerText(), /cached input.*filtered history.*context window/);
-            await page.locator('#usage-diagnostics details').evaluate(node => { node.open = true; });
+            await page.locator('[aria-controls=input-trend-help]').press('Escape');
+            await page.locator('#response-diagnostics details').evaluate(node => { node.open = true; });
             assert.match(await page.locator('#compactions').innerText(), /80%.*20%/s);
+            assert.match(await page.locator('#compaction-outcomes').innerText(), /success: 1/);
+            assert.equal(await page.locator('#compaction-outcomes li').count(), 1, 'Zero outcome categories do not add noise.');
             assert.match(await page.locator('#latency-diagnostics').innerText(), /100 ms/);
             const sizeCells = await page.locator('#tools tr').first().locator('td').allInnerTexts();
             assert.deepEqual(sizeCells.slice(-2), ['32', '1,024']);
             await page.locator('#source').selectOption('codex');
             assert.equal(await page.locator('#cache-ratio').innerText(), '—'); assert.equal(await page.locator('#reported-cost').innerText(), '—'); assert.equal(await page.locator('#compaction-total').innerText(), '—');
+            assert.equal(await page.locator('#reasoning-share').isVisible(), false);
+            assert.equal(await page.locator('#cache-trend .cache-point').count(), 0);
+            assert.equal(await page.locator('#compaction-outcomes').isVisible(), false);
+            assert.equal(await page.locator('#reasoning-detail').innerText(), 'No measured responses');
+            assert.equal(await page.locator('#latency-diagnostics .latency-track:visible').count(), 0, 'Missing durations do not draw zero-value bars.');
             await page.locator('#source').selectOption('all');
-            await page.locator('#usage-diagnostics details').evaluate(node => { node.open = false; });
+            await page.locator('#response-diagnostics details').evaluate(node => { node.open = false; });
+            await notify({ type: 'state', events: [{ id: 'timing-only', adapter: 'copilot', kind: 'model', timestamp: now, model: 'timing-only-model', reasoningTokens: 3, firstTokenMs: 0 }], locale: 'en', messages: {} });
+            const timingOnly = page.locator('#models tr').filter({ hasText: 'timing-only-model' });
+            assert.equal(await timingOnly.locator('td').nth(2).innerText(), '0 of 1 responses');
+            assert.equal(await timingOnly.locator('td').nth(3).innerText(), '—');
+            assert.equal(await timingOnly.locator('td').nth(5).innerText(), '3');
+            assert.equal(await timingOnly.locator('td').nth(6).innerText(), '0 ms / 0 ms');
+            const zeroTiming = page.locator('#latency-diagnostics li').last();
+            assert.equal(await zeroTiming.locator('.latency-track').isVisible(), true, 'A measured zero remains a measurement.');
+            assert.equal(await zeroTiming.locator('.latency-median').evaluate(node => node.style.width), '0%');
+            assert.match(await zeroTiming.innerText(), /0 ms.*0 ms/s);
+            assert.equal(await page.locator('#reasoning-share').isVisible(), false);
             await notify(previous);
         }
         await page.locator('#about-toggle').click();
@@ -309,6 +372,38 @@ async function main() {
         }
         await page.locator('#about-close').click();
         await page.locator('#about-panel').waitFor({ state: 'hidden' });
+        const beforeEscape = await page.evaluate(() => window.latestSyntheticState);
+        await page.evaluate(() => { window.forwardedEscapes = 0; for (const type of ['keydown', 'keyup']) window.addEventListener(type, event => { if (event.key === 'Escape') window.forwardedEscapes++; }); });
+        for (const [view, action] of [[{ settingsOpen: true }, 'settings-close'], [{ setupTab: 'codex' }, 'setup-close'], [{ setupTab: 'copilot' }, 'setup-close'], [{ setupTab: 'claude' }, 'setup-close'], [{ aboutOpen: true }, 'about-close']]) {
+            await notify({ type: 'state', events: [], preferences: require('../out/preferences').defaults, ...view });
+            const count = await page.evaluate(() => window.messages.length);
+            const forwarded = await page.evaluate(() => window.forwardedEscapes);
+            await page.locator('[data-action="' + action + '"]').focus();
+            await page.keyboard.down('Escape');
+            assert.equal(await page.evaluate(() => window.messages.length), count, 'A confirmation must wait until Escape is released.');
+            await page.keyboard.up('Escape');
+            const sent = await page.evaluate(count => window.messages.slice(count), count);
+            assert.equal(sent.at(-1).action, action);
+            assert.equal(await page.evaluate(() => window.forwardedEscapes), forwarded, 'Handled Escape must not reach the editor and dismiss its discard dialog.');
+            if (action !== 'about-close') assert.equal(sent[0].type, 'draft', 'Escape reports the draft before requesting the same close action as the button.');
+        }
+        await notify({ type: 'state', events: [], settingsOpen: true });
+        await page.locator('#live').focus();
+        await page.locator('#live-details').waitFor({ state: 'visible' });
+        let escapeCount = await page.evaluate(() => window.messages.length);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#live-details').isVisible(), false);
+        assert.equal(await page.evaluate(() => window.messages.length), escapeCount, 'The first Escape dismisses the nested info popover.');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(() => window.messages.at(-1).action), 'settings-close');
+        await notify({ type: 'state', events: [], settingsOpen: true, busy: true });
+        escapeCount = await page.evaluate(() => window.messages.length);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(() => window.messages.length), escapeCount, 'Busy panels keep the same disabled close behavior.');
+        await notify({ type: 'state', events: [], settingsOpen: true });
+        await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })));
+        assert.equal(await page.evaluate(() => window.messages.length), escapeCount, 'Escape during text composition does not close a panel.');
+        await notify(beforeEscape);
         await page.locator('[aria-controls=recent-help]').click();
         assert.match(await page.locator('#recent-help').innerText(), /Missing measurements stay unknown. This is not a complete access audit/);
         await page.locator('[aria-controls=recent-help]').press('Escape');
@@ -339,10 +434,11 @@ async function main() {
         assert.equal(await page.locator('#calls').innerText(), '24');
         await page.locator('#query').fill('');
         await send([{ id: 'test', kind: 'tool', adapter: 'codex', timestamp: Date.now(), tool: '<img src=x onerror=alert(1)>', outcome: 'unknown' },
-            { id: 'status-injection', kind: 'file', adapter: 'codex', timestamp: Date.now(), fileCategory: '<img src=x onerror=alert(1)>', outcome: 'unknown' }]);
+            { id: 'status-injection', kind: 'file', adapter: 'codex', timestamp: Date.now(), fileCategory: '<img src=x onerror=alert(1)>', filePath: '<img src=x onerror=alert(1)>', outcome: 'unknown' }]);
         await page.waitForFunction(() => document.getElementById('calls').textContent === '1');
         assert.equal(await page.locator('#tools img').count(), 0);
         assert.equal(await page.locator('#recent img').count(), 0);
+        assert.equal(await page.locator('#targets img').count(), 0);
         assert.ok((await page.locator('#recent .event-status.neutral').allTextContents()).includes('<img src=x onerror=alert(1)>'));
         assert.match(await page.locator('#tools').innerText(), /<img src=x/);
         assert.equal(await page.locator('#tokens').innerText(), '—');
@@ -716,6 +812,10 @@ async function main() {
                 assert.equal(await page.locator('#receiver-label').innerText(), messages['Start collection']);
                 assert.equal(await page.locator('footer > span:last-child').innerText(), messages['Local monitoring']);
                 assert.equal(await page.locator('#usage-diagnostics h2').innerText(), messages['Usage diagnostics']);
+                assert.equal(await page.locator('#cache-trend-heading').innerText(), messages['Cache read over time']);
+                assert.equal(await page.locator('#response-diagnostics h2').innerText(), messages['Response details']);
+                assert.equal(await page.locator('#latency-diagnostics li').last().locator('.latency-name > span').first().innerText(), messages['Time to first token']);
+                assert.equal(await page.locator('#reasoning-share').getAttribute('aria-label'), messages['Reasoning share of measured output']);
                 assert.equal(await page.locator('#live').getAttribute('aria-label'), messages['Local monitoring inactive']);
                 assert.equal(await page.locator('#notice-close').getAttribute('title'), messages['Dismiss notification']);
                 assert.equal(await page.locator('#setup-panel .setup-or').count(), 0);
@@ -795,26 +895,104 @@ async function main() {
         await page.locator('#api-statuses .info-toggle').click();
         assert.equal(await page.locator('#http-unreported-help').isVisible(), true);
         await page.locator('[aria-controls=targets-help]').focus();
-        assert.match(await page.locator('#targets-help').innerText(), /Outside and sensitive paths stay hidden even when enabled/);
-        assert.match(await page.locator('#targets-help').innerText(), /Earlier names cannot be recovered/);
         await page.locator('[aria-controls=targets-help]').press('Escape');
+        const beforeTargetLinks = await page.evaluate(() => window.latestSyntheticState);
+        for (const [help, field, enabled] of [['targets-help', 'file-names', true], ['domains-help', 'domain-names', true], ['targets-help', 'file-names', false]]) {
+            await notify({ type: 'state', events: [], locale: 'en', messages: {}, preferences: { ...require('../out/preferences').defaults, theme: field === 'domain-names' ? 'light' : 'dark' } });
+            await page.locator('#query').focus();
+            await page.locator('[aria-controls=' + help + ']').focus();
+            await page.keyboard.press('Tab');
+            const link = page.locator('#' + help + ' [data-target-focus]');
+            assert.equal(await link.evaluate(node => node === document.activeElement), true, 'The settings shortcut is reachable by keyboard.');
+            assert.equal(await page.locator('#' + help).getAttribute('role'), 'dialog');
+            assert.match(await link.evaluate(node => getComputedStyle(node).backgroundImage), /^linear-gradient/);
+            assert.equal(await link.evaluate(node => getComputedStyle(node).borderTopWidth), '0px');
+            await page.locator('#' + help).screenshot({ path: join(tmpdir(), 'aum-' + help + '-' + field + '.png') });
+            await page.keyboard.press('Enter');
+            assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'setup-tab', options: { provider: 'codex' } });
+            await notify({ type: 'state', events: [], setupTab: 'codex', setup: { revision: enabled ? 15 : 16, managed: true, conflict: false, options: { path: '/synthetic/config.toml', files: enabled, fileNames: false, domains: false } } });
+            assert.equal(await page.evaluate(() => document.activeElement.id || document.activeElement.value), enabled ? field : 'files');
+            assert.equal(await page.locator('#file-names').isChecked(), false, 'Opening target settings does not grant consent.');
+            assert.equal(await page.locator('#domain-names').isChecked(), false);
+            assert.equal(await page.locator('[name=observation][value=files]').isChecked(), enabled);
+        }
+        await notify(beforeTargetLinks);
         await page.locator('#api-statuses').screenshot({ path: join(tmpdir(), 'aum-compact-http-status.png') });
         await page.screenshot({ path: join(tmpdir(), 'aum-missing-http-status.png'), fullPage: true });
         // Capture the real dashboard using fictional fixtures and no provider accounts.
-        await page.setViewportSize({ width: 1500, height: 1140 });
+        await page.setViewportSize({ width: 1200, height: 1140 });
         const screenshotNow = new Date('2026-12-01T13:45:37').getTime(); await page.clock.setSystemTime(screenshotNow);
         const scene = { type: 'state', events: screenshotEvents(screenshotNow), demo: true, running: true, receiverRunning: true, assistantRunning: true, claudeRunning: true, enabledProviders: ['codex', 'copilot', 'claude'], locale: 'en', preferences: { ...require('../out/preferences').defaults, timeFormat: '24h' } };
         await notify(scene); await page.locator('#dashboard-content').waitFor({ state: 'visible' });
         await page.locator('#query').fill(''); await page.locator('#source').selectOption('all');
+        await notify({ ...scene, events: [{ id: 'synthetic-sibling-target', adapter: 'codex', kind: 'file', tool: 'apply_patch', timestamp: screenshotNow, outcome: 'unknown', fileCategory: 'other', fileType: 'source', operation: 'write', filePath: '/synthetic/other-project/src/example.ts' }] });
+        assert.deepEqual(await page.locator('#targets tr').first().locator('td').allTextContents(), ['/synthetic/other-project/src/example.ts', '/synthetic/other-project/src', 'source', 'write', '1']);
+        assert.ok((await page.locator('#recent').innerText()).includes('/synthetic/other-project/src/example.ts'));
+        await page.locator('#query').fill('other-project'); assert.equal(await page.locator('#targets tr').count(), 1);
+        await page.locator('#query').fill('unmatched-project'); assert.ok(!(await page.locator('#targets').innerText()).includes('example.ts'));
+        await page.locator('#query').fill('');
+        const targetCases = [
+            ['/synthetic/home/.ssh/id_ed25519', '/synthetic/home/.ssh', true],
+            ['/synthetic/project/src/example.ts', '/synthetic/project/src', false],
+            ['/synthetic/other/src/example.ts', '/synthetic/other/src', false],
+            ['D:/other/src/example.ts', 'D:/other/src', false],
+            ['/example.ts', '/', false], ['C:/example.ts', 'C:/', false],
+        ];
+        const pathEvents = targetCases.map(([filePath, , sensitive], i) => ({ id: 'synthetic-path-' + i, adapter: 'codex', kind: 'file', tool: 'read_file', timestamp: screenshotNow, outcome: 'unknown', filePath, fileCategory: sensitive ? 'sensitive-pattern' : 'other', operation: 'read', targetType: 'file' }));
+        for (const theme of ['dark', 'light']) for (const width of [1500, 390, 320]) {
+            await page.setViewportSize({ width, height: 1140 });
+            await notify({ ...scene, preferences: { ...scene.preferences, theme }, events: pathEvents });
+            assert.equal(await page.locator('#targets tr').count(), targetCases.length, 'Targets with matching basenames stay distinct across roots.');
+            const rows = await page.locator('#targets tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
+            targetCases.forEach(([path, folder], i) => { assert.ok(rows[i][0].startsWith(path)); assert.equal(rows[i][1], folder); });
+            assert.equal(await page.locator('#targets tr.caution .event-status').count(), 1);
+            assert.ok((await page.locator('#recent tr.caution').innerText()).includes('/synthetic/home/.ssh/id_ed25519'));
+            assert.equal(await page.locator('#warnings').innerText(), '1');
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Long paths stay inside scrollable tables.');
+            if (width === 1500) await page.locator('article').filter({ has: page.locator('#targets') }).screenshot({ path: join(tmpdir(), 'aum-full-target-paths-' + theme + '.png') });
+        }
+        await page.setViewportSize({ width: 1200, height: 1140 });
+        const volume = Array.from({ length: 20000 }, (_, i) => ({ ...pathEvents[1], id: 'synthetic-volume-' + i, filePath: '/synthetic/' + 'a'.repeat(420) + '/' + i + '.ts' }));
+        await notify({ ...scene, events: volume });
+        assert.equal(await page.locator('#targets tr').count(), 100); assert.equal(await page.locator('#recent tr').count(), 100);
+        assert.equal(await page.locator('#file-detail').innerText(), '20,000 target observations · Codex only');
+        await page.locator('#query').fill('/19999.ts'); assert.equal(await page.locator('#targets tr').count(), 1);
+        await page.locator('#query').fill('');
+        const observed = Array.from({ length: 5 }, (_, i) => ({
+            id: 'synthetic-target-' + i, adapter: 'codex', kind: 'file', tool: 'view_image', timestamp: screenshotNow,
+            outcome: 'unknown', fileCategory: 'other', fileType: i < 2 ? 'other' : i < 4 ? 'source' : undefined,
+            targetType: i === 4 ? 'directory' : 'file', operation: i < 2 ? 'read' : 'write',
+        }));
+        const result = { id: 'synthetic-image-result', adapter: 'codex', kind: 'tool', tool: 'view_image', timestamp: screenshotNow, outcome: 'success' };
+        await notify({ ...scene, events: [...observed, result] });
+        const groups = await page.locator('#targets tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
+        assert.deepEqual(groups, [
+            ['(name not collected)', '—', 'other', 'read', '2'],
+            ['(name not collected)', '—', 'source', 'write', '2'],
+            ['(name not collected)', '—', 'directory', 'write', '1'],
+        ]);
+        assert.equal(await page.locator('#calls').innerText(), '1');
+        assert.equal(await page.locator('#file-detail').innerText(), '5 target observations · Codex only');
+        assert.equal(await page.locator('#recent tr').count(), 6);
+        assert.equal(await page.locator('#recent tr').filter({ hasText: 'success' }).count(), 1);
+        assert.equal(await page.locator('#recent tr').filter({ hasText: 'other' }).count(), 5);
+        const later = Array.from({ length: 100 }, (_, i) => ({ ...result, id: 'synthetic-later-' + i, timestamp: screenshotNow + i + 1 }));
+        await notify({ ...scene, events: [...observed, ...later] });
+        assert.equal(await page.locator('#recent tr').count(), 100);
+        assert.deepEqual(await page.locator('#targets tr').evaluateAll(rows => rows.map(row => row.lastElementChild.textContent)), ['2', '2', '1']);
+        assert.equal(await page.locator('#recent tr').filter({ hasText: 'other' }).count(), 0, 'Recent rows are capped without dropping earlier retained target totals.');
+        await notify(scene);
         const screenshotPath = process.env.AGENT_USAGE_METER_SCREENSHOT || join(tmpdir(), 'agent-usage-meter-synthetic.png');
         const variant = suffix => screenshotPath.replace(/(\.png)?$/, suffix + '.png');
         await page.mouse.move(0, 0); await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
         await page.screenshot({ path: screenshotPath, fullPage: true });
-        const summary = await page.locator('#usage-diagnostics').boundingBox();
+        const summary = await page.locator('#diagnostics').boundingBox();
+        assert.equal(await page.locator('.metrics').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 3);
+        assert.deepEqual(await page.locator('.diagnostic-grid').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).gridTemplateColumns.split(' ').length)), [3, 3]);
         const overviewHeight = Math.ceil(summary.y + summary.height + 14);
-        await page.setViewportSize({ width: 1500, height: overviewHeight });
+        await page.setViewportSize({ width: 1200, height: overviewHeight });
         await page.evaluate(() => window.scrollTo(0, 0));
-        await page.screenshot({ path: variant('-overview'), clip: { x: 0, y: 0, width: 1500, height: overviewHeight } });
+        await page.screenshot({ path: variant('-overview'), clip: { x: 0, y: 0, width: 1200, height: overviewHeight } });
         await page.setViewportSize({ width: 1500, height: 1140 });
         await notify({ ...scene, preferences: { ...scene.preferences, theme: 'light' } });
         const contrast = await page.locator('#metric-calls').evaluate(card => {
@@ -832,6 +1010,10 @@ async function main() {
             }).concat(endpointContrast);
         });
         assert.ok(contrast.every(ratio => ratio >= 4.5), 'Light cards and About links retain readable text.');
+        await page.setViewportSize({ width: 1200, height: overviewHeight });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: variant('-light-overview'), clip: { x: 0, y: 0, width: 1200, height: overviewHeight } });
+        await page.setViewportSize({ width: 1500, height: 1140 });
         // Dashboard overrides must remain readable when the editor uses the opposite theme.
         const nativeStyle = await page.locator('html').getAttribute('style');
         const nativeClass = await page.locator('body').getAttribute('class');
@@ -873,6 +1055,48 @@ async function main() {
         await page.emulateMedia({ forcedColors: 'none' });
         assert.deepEqual(errors, []); assert.deepEqual(external, []);
         await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-dashboard-tested.png'), fullPage: true });
+        for (const theme of ['dark', 'light']) {
+            await notify({ ...scene, preferences: { ...scene.preferences, theme } });
+            for (const width of [1500, 768, 390, 320]) {
+                await page.setViewportSize({ width, height: 1100 });
+                await page.locator('#diagnostics').scrollIntoViewIfNeeded();
+                await page.waitForTimeout(100);
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'No page overflow at ' + width);
+                const dimensions = await page.locator('#cache-trend').evaluate(svg => [svg.clientWidth, svg.viewBox.baseVal.width]);
+                assert.ok(Math.abs(dimensions[0] - dimensions[1]) <= 1, 'Cache labels keep their physical size on narrow screens.');
+                await page.locator('#response-diagnostics details').evaluate(node => { node.open = true; });
+                assert.equal(await page.locator('#compaction-outcomes .outcome-bar').isVisible(), true);
+                const cache = page.locator('#cache-trend .cache-point'); await cache.first().focus();
+                await page.keyboard.press('End'); assert.equal(await cache.last().evaluate(node => node === document.activeElement), true);
+                await page.keyboard.press('Home'); assert.equal(await cache.first().evaluate(node => node === document.activeElement), true);
+                const inputColor = await page.locator('#input-trend .input-dot').first().evaluate(dot => {
+                    const fill = getComputedStyle(dot).fill;
+                    const tokenColor = getComputedStyle(document.querySelector('.input-stat .activity-stat-icon')).color;
+                    const cacheColor = getComputedStyle(document.querySelector('#cache-trend .cache-line.codex')).stroke;
+                    const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+                    const foreground = luminance(fill), background = luminance(getComputedStyle(dot.closest('article')).backgroundColor);
+                    return { fill, tokenColor, cacheColor, contrast: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05) };
+                });
+                assert.equal(inputColor.fill, inputColor.tokenColor, 'Request inputs share the input-token color in ' + theme);
+                assert.notEqual(inputColor.fill, inputColor.cacheColor, 'Request inputs differ from the Codex cache series.');
+                assert.ok(inputColor.contrast >= 3, 'Request-input dots remain visible in ' + theme);
+                const graphics = await page.locator('#cache-trend .cache-line').evaluateAll(lines => {
+                    const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => { const c = v / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+                    return lines.map(line => { const foreground = luminance(getComputedStyle(line).stroke), background = luminance(getComputedStyle(line.closest('article')).backgroundColor); return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05); });
+                });
+                assert.ok(graphics.every(value => value >= 3), 'Cache lines remain distinguishable against ' + theme + ' cards.');
+                await page.evaluate(() => document.activeElement?.blur());
+                await page.locator('#diagnostics').screenshot({ path: join(tmpdir(), 'agent-usage-meter-diagnostics-' + theme + '-' + width + '.png') });
+            }
+        }
+        await notify({ ...scene, events: scene.events.map((event, index) => ({ ...event, timestamp: event.timestamp - (index % 3) * 86400000 })) });
+        await page.waitForTimeout(100);
+        const boundaryLabels = await page.locator('#cache-trend > text').evaluateAll(nodes => nodes.slice(-2).map(node => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
+        assert.ok(boundaryLabels[0].bottom <= boundaryLabels[1].top, 'Multi-day boundary labels use separate lines on narrow screens.');
+        await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+        assert.equal(await page.locator('#cache-trend .cache-line').first().evaluate(node => getComputedStyle(node).stroke), 'rgb(0, 0, 0)');
+        assert.equal(await page.locator('#input-trend .input-dot').first().evaluate(node => getComputedStyle(node).fill), 'rgb(0, 0, 0)');
+        await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
         console.log('PASS: dashboard rendering, measurements, filters, narrow layout, injection/origin guards and zero external requests.');
     } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }

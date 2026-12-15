@@ -3,7 +3,7 @@
 import { isProvider } from './providers';
 import { ActivityEvent, count, duration, label, object } from './model';
 import { AgentSpan } from './adapters/copilot';
-import { domainName, relativeTarget } from './adapters/codex-targets';
+import { domainName, targetPath } from './adapters/codex-targets';
 export interface HistorySnapshot { events: ActivityEvent[]; spans: AgentSpan[]; }
 const outcomes = ['success', 'error', 'unknown'];
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^(?:copilot:)?[a-f0-9]{24}$/.test(value);
@@ -19,6 +19,13 @@ export function safeSnapshot(value: unknown, retentionMs: number, limit: number,
         if (opaque(v.session)) e.session = v.session;
         for (const key of ['tool', 'model'] as const) { const name = label(v[key]); if (name) e[key] = name; }
         for (const key of ['inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens', 'costUsdMicros', 'toolInputBytes', 'toolOutputBytes', 'preTokens', 'postTokens', 'compactionCount', 'attempt'] as const) { const n = count(v[key]); if (n !== undefined) e[key] = n; }
+        if (e.kind === 'model') {
+            const reasoning = count(v.reasoningTokens);
+            if (reasoning !== undefined && (e.outputTokens === undefined || reasoning <= e.outputTokens)) e.reasoningTokens = reasoning;
+            const firstToken = duration(v.firstTokenMs);
+            const totalDuration = duration(v.durationMs);
+            if (firstToken !== undefined && (totalDuration === undefined || firstToken <= totalDuration)) e.firstTokenMs = firstToken;
+        }
         if (e.cachedTokens !== undefined && (e.inputTokens === undefined || e.cachedTokens > e.inputTokens)) delete e.cachedTokens;
         if (e.cacheWriteTokens !== undefined && (e.inputTokens === undefined || e.cacheWriteTokens + (e.cachedTokens ?? 0) > e.inputTokens)) { delete e.cacheWriteTokens; delete e.cachedTokens; }
         if (e.compactionCount !== undefined && e.compactionCount > 1000000) delete e.compactionCount;
@@ -30,7 +37,7 @@ export function safeSnapshot(value: unknown, retentionMs: number, limit: number,
         if (['read', 'write', 'unknown'].includes(String(v.operation))) e.operation = v.operation as ActivityEvent['operation'];
         if (['documentation', 'source', 'other'].includes(String(v.fileType))) e.fileType = v.fileType as ActivityEvent['fileType'];
         if (['file', 'directory'].includes(String(v.targetType))) e.targetType = v.targetType as ActivityEvent['targetType'];
-        const path = relativeTarget(v.filePath); if (path && e.fileCategory !== 'sensitive-pattern') e.filePath = path;
+        const path = e.kind === 'file' ? targetPath(v.filePath) : undefined; if (path) e.filePath = path;
         const domain = domainName(v.domain); if (domain) e.domain = domain;
         events.push(e);
     }
@@ -46,7 +53,7 @@ export function safeSnapshot(value: unknown, retentionMs: number, limit: number,
 }
 export function exportText(snapshot: HistorySnapshot, format: 'json' | 'csv'): string {
     if (format === 'json') return JSON.stringify({ schemaVersion: 1, exportedAt: new Date().toISOString(), ...snapshot }, null, 2) + '\n';
-    const columns = ['recordType', 'id', 'adapter', 'kind', 'timestamp', 'session', 'tool', 'model', 'outcome', 'durationMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'decision', 'fileCategory', 'operation', 'filePath', 'fileType', 'targetType', 'domain', 'httpStatus', 'attempt', 'trace', 'parent', 'name', 'start', 'end', 'cacheWriteTokens', 'costUsdMicros', 'toolInputBytes', 'toolOutputBytes', 'preTokens', 'postTokens', 'compactionCount', 'compactionType'];
+    const columns = ['recordType', 'id', 'adapter', 'kind', 'timestamp', 'session', 'tool', 'model', 'outcome', 'durationMs', 'inputTokens', 'outputTokens', 'cachedTokens', 'decision', 'fileCategory', 'operation', 'filePath', 'fileType', 'targetType', 'domain', 'httpStatus', 'attempt', 'trace', 'parent', 'name', 'start', 'end', 'cacheWriteTokens', 'costUsdMicros', 'toolInputBytes', 'toolOutputBytes', 'preTokens', 'postTokens', 'compactionCount', 'compactionType', 'reasoningTokens', 'firstTokenMs'];
     const cell = (value: unknown): string => { let text = value === undefined ? '' : String(value); if (/^\s*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
     const records = [...snapshot.events.map(e => ({ recordType: 'event', ...e })), ...snapshot.spans.map(s => ({ recordType: 'span', adapter: 'copilot', ...s }))];
     return [columns.map(cell).join(','), ...records.map(record => columns.map(key => cell((record as unknown as Record<string, unknown>)[key])).join(','))].join('\r\n') + '\r\n';

@@ -4,22 +4,32 @@ import { posix, win32 } from 'node:path';
 import { isIP } from 'node:net';
 import { ActivityEvent, Identity, label, object } from '../model';
 
-export interface ObservationOptions { fileNames?: boolean; domains?: boolean; }
+export interface ObservationOptions { fileNames?: boolean; domains?: boolean; relativeNamesOnly?: boolean; }
 export const sensitivePath = (value: string): boolean => /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.ssh|\.aws|\.kube|\.git|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|credentials(?:\.[^\\/]*)?|[^\\/]*\.(?:pem|key|p12))(?=[\\/]|$)/i.test(value);
 
-/** Only normalized relative targets, never absolute paths or traversal. */
-export function relativeTarget(value: unknown): string | undefined {
+/** Validated display metadata only. Never use these paths for filesystem access. */
+export function targetPath(value: unknown): string | undefined {
     if (typeof value !== 'string' || !value.length || value.length > 512 || /[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/.test(value) ||
-        value.includes('\\') || value.includes(':') || posix.isAbsolute(value) || win32.isAbsolute(value) || sensitivePath(value)) { return; }
-    if (value !== '.' && value.split('/').some(part => !part || part === '.' || part === '..')) { return; }
+        value.includes('\\') || (value.includes(':') && !/^[a-z]:\//i.test(value)) || /^\/\/[?.]\//.test(value)) { return; }
+    const path = /^[a-z]:\//i.test(value) || value.startsWith('//') ? win32 : posix;
+    const normalized = path.normalize(value).replace(/\\/g, '/');
+    if (normalized !== value || (value.endsWith('/') && value !== path.parse(value).root.replace(/\\/g, '/'))) { return; }
     return value;
 }
-function localTarget(value: string, cwd: unknown): string | undefined {
-    if (typeof cwd !== 'string' || !cwd.length || cwd.length > 4096 || /[\x00-\x1f]/.test(cwd) || sensitivePath(value)) { return; }
-    const path = /^(?:[a-z]:[\\/]|\\\\)/i.test(cwd) ? win32 : posix;
-    if (!path.isAbsolute(cwd) || (path === posix && (/^[a-z]:/i.test(value) || value.includes('\\')))) { return; }
-    const relative = path.relative(cwd, path.resolve(cwd, value)).replace(/\\/g, '/');
-    return relativeTarget(relative || '.');
+/** Compatibility for consent granted before full-path collection was introduced. */
+export function legacyRelativeTarget(value: unknown): string | undefined {
+    const path = targetPath(value);
+    return path && path !== '..' && !path.startsWith('../') && !posix.isAbsolute(path) && !win32.isAbsolute(path) && !sensitivePath(path) ? path : undefined;
+}
+function resolveTarget(value: string, cwd: unknown): string | undefined {
+    const windows = /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i;
+    const path = windows.test(value) || (typeof cwd === 'string' && windows.test(cwd)) ? win32 : posix;
+    if (path === posix && value.includes('\\')) { return; }
+    if (path === win32 && /^[a-z]:/i.test(value) && !path.isAbsolute(value)) { return; }
+    // Fully qualified targets do not depend on the session directory, even on another drive.
+    if (path === win32 ? windows.test(value) : path.isAbsolute(value)) { return path.resolve(value).replace(/\\/g, '/'); }
+    if (typeof cwd !== 'string' || !cwd.length || cwd.length > 4096 || /[\x00-\x1f]/.test(cwd) || !path.isAbsolute(cwd)) { return; }
+    return path.resolve(cwd, value).replace(/\\/g, '/');
 }
 export function domainName(value: unknown): string | undefined {
     if (typeof value !== 'string' || value.length > 253 || value !== value.toLowerCase() || isIP(value)) { return; }
@@ -71,11 +81,19 @@ export function observeTargets(payload: unknown, identify: Identity, now = Date.
         if (seen.has(path.value)) { continue; } seen.add(path.value);
         const item = event('file', path.value);
         item.operation = operation;
-        item.fileCategory = sensitivePath(path.value) || (typeof raw.cwd === 'string' && sensitivePath(raw.cwd)) ? 'sensitive-pattern' : 'other';
+        const resolved = resolveTarget(path.value, raw.cwd);
+        item.fileCategory = sensitivePath(path.value) || (resolved !== undefined && sensitivePath(resolved)) ? 'sensitive-pattern' : 'other';
         item.targetType = path.directory ? 'directory' : 'file';
         item.fileType = path.directory ? undefined : /\.(?:md|markdown|rst|txt|adoc|pdf)$/i.test(path.value) ? 'documentation' :
             /\.(?:py|ts|tsx|js|jsx|java|kt|php|rs|go|c|h|cpp|cs|rb|sh|swift)$/i.test(path.value) ? 'source' : 'other';
-        if (options.fileNames === true && item.fileCategory !== 'sensitive-pattern') { item.filePath = localTarget(path.value, raw.cwd); }
+        if (options.fileNames === true) {
+            if (options.relativeNamesOnly) {
+                const flavor = resolved && /^(?:[a-z]:\/|\/\/)/i.test(resolved) ? win32 : posix;
+                if (resolved && typeof raw.cwd === 'string' && flavor.isAbsolute(raw.cwd) && item.fileCategory !== 'sensitive-pattern') {
+                    item.filePath = legacyRelativeTarget(flavor.relative(raw.cwd, resolved).replace(/\\/g, '/') || '.');
+                }
+            } else { item.filePath = targetPath(resolved); }
+        }
         result.push(item);
     }
     if (options.domains === true) {

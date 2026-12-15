@@ -117,19 +117,20 @@ test('packaged hook filters private input before sending it over loopback and ne
             url: 'https://docs.example.test/private-page?token=SYNTHETIC_PRIVATE_QUERY', password: 'SYNTHETIC_PRIVATE_PASSWORD' },
         prompt: 'SYNTHETIC_PRIVATE_PROMPT', tool_response: 'SYNTHETIC_PRIVATE_RESPONSE' };
     try {
-        for (const enabled of [false, true]) {
-            await writeFile(config, JSON.stringify({ endpoint, token, fileNames: enabled, domains: enabled }), { mode: 0o600 });
+        for (const [index, mode] of ['off', 'full', 'legacy'].entries()) {
+            const enabled = mode !== 'off';
+            await writeFile(config, JSON.stringify({ endpoint, token, fileNames: enabled, domains: enabled, ...(mode === 'full' ? { relativeNamesOnly: false } : {}) }), { mode: 0o600 });
             assert.deepEqual(await hook(config, input), { code: 0, output: '' });
-            assert.equal(captured.length, enabled ? 2 : 1, 'Redirects are not followed.');
+            assert.equal(captured.length, index + 1, 'Redirects are not followed.');
             const request = captured.at(-1);
             assert.equal(request.path, '/v1/hooks'); assert.equal(request.authorization, 'Bearer ' + token);
-            assert.ok(!request.body.includes('SYNTHETIC_PRIVATE')); assert.ok(!request.body.includes(directory));
-            assert.ok(!request.body.includes('/outside/')); assert.ok(!request.body.includes('.env'));
+            assert.ok(!request.body.includes('SYNTHETIC_PRIVATE'));
+            if (mode !== 'full') { assert.ok(!request.body.includes(directory)); assert.ok(!request.body.includes('.env')); }
             assert.ok(!request.body.includes('private-page')); assert.ok(!request.body.includes(token));
             const events = JSON.parse(request.body).events;
             assert.equal(events.filter(event => event.fileCategory === 'sensitive-pattern').length, 1);
             assert.ok(events.every(event => /^[a-f0-9]{24}$/.test(event.session)));
-            assert.deepEqual(events.flatMap(event => event.filePath ? [event.filePath] : []), enabled ? ['docs/private-guide.md'] : []);
+            assert.deepEqual(events.flatMap(event => event.filePath ? [event.filePath] : []), mode === 'full' ? [join(directory, 'docs/private-guide.md'), join(directory, '.env'), require('node:path').resolve(directory, '/outside/private.txt')].map(path => path.replace(/\\/g, '/')) : mode === 'legacy' ? ['docs/private-guide.md'] : []);
             assert.deepEqual(events.flatMap(event => event.domain ? [event.domain] : []), enabled ? ['docs.example.test'] : []);
         }
     } finally { await new Promise(resolve => server.close(resolve)); await rm(directory, { recursive: true, force: true }); }

@@ -53,8 +53,8 @@ memory and SQLite. It does not delete exported copies or the agent's source file
 Exports use a local Save dialog and private file permissions. New files are
 created exclusively. Confirmed replacements use a private temporary file and
 check for destination changes before replacing the old file. Symlinked export
-destinations are rejected. CSV escapes formula-like cells. Relative target
-names and domains can identify projects or internal services; keep exports private.
+destinations are rejected. CSV escapes formula-like cells. Full target paths can contain personal or project
+information, and domains can identify internal services. Keep exports private.
 
 Automatic setup validates configuration, saves an encrypted backup in VS Code
 SecretStorage and uses private temporary files for replacement. Update and restore
@@ -77,8 +77,14 @@ at most 256 KiB of standard input and uses a 500 ms HTTP deadline to loopback.
 Codex also limits the installed hook to two seconds. Review and trust the hook
 before enabling it; keep its script, configuration and storage private and writable
 only by trusted users. It does not require administrator privileges.
-Relative target names and URL domains are separate opt-ins. Sensitive names and
-outside paths are hidden; URL paths, queries and credentials are not retained.
+File paths and URL domains are separate opt-ins. With path collection enabled,
+full target paths are retained, including sensitive targets and locations outside
+the session directory. Warnings classify targets without masking their paths.
+Paths are validated display metadata, never used to read, open or execute targets.
+Path fields are limited to 512 characters. Malformed or oversized paths are
+omitted without losing the observation or its warning. Earlier relative-name
+consent does not enable full-path collection until setup is reviewed and applied.
+URL paths, queries and credentials are not retained.
 Domain names can identify internal services. The hook fails open when collection
 is unavailable and does not approve, deny or modify tools.
 Do not rely on its warnings to enforce a security policy.

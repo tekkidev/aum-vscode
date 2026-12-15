@@ -304,11 +304,59 @@ test('Claude cannot bypass unapplied settings and stale saved selection does not
             assert.equal(resumed.last().claudeRunning, false);
             assert.equal(resumed.last().receiverRunning, true);
             assert.equal(resumed.receivers.filter(receiver => receiver.adapter.id === 'claude').length, 0);
-            assert.match(resumed.last().error, /Claude Code: Apply and start/);
+            assert.equal(resumed.last().error, undefined);
+            assert.deepEqual([...resumed.last().enabledProviders], ['codex']);
         } finally { await resumed.close(); }
     }
 });
 
+
+test('global resume prunes unapplied saved integrations and preserves that choice after restart', async () => {
+    for (const selected of ['copilot', 'claude']) {
+        const workspaceState = new Map([['agent-usage-meter.collection.providers', [selected, 'codex']]]);
+        const claude = { ...claudeSettings(), async status() { return { managed: true, configured: false, conflict: false }; } };
+        for (let restart = 0; restart < 2; restart++) {
+            const app = fixture({ workspaceState, assistantManaged: false, claude });
+            try {
+                await app.run('start');
+                assert.equal(app.last().receiverRunning, true);
+                assert.equal(app.last().assistantRunning, false);
+                assert.equal(app.last().claudeRunning, false);
+                assert.equal(app.last().error, undefined);
+                assert.deepEqual([...app.last().enabledProviders], ['codex']);
+                assert.deepEqual([...workspaceState.get('agent-usage-meter.collection.providers')], ['codex']);
+                assert.equal(app.dialogs.length, 0);
+            } finally { await app.close(); }
+        }
+    }
+});
+
+test('global resume clears an unapplied selection without starting another integration', async () => {
+    const workspaceState = new Map([['agent-usage-meter.collection.providers', ['claude']]]);
+    const claude = { ...claudeSettings(), async status() { return { managed: false, configured: false, conflict: false }; } };
+    const app = fixture({ workspaceState, claude });
+    try {
+        await app.run('open'); await app.act('toggle');
+        assert.equal(app.last().running, false);
+        assert.equal(app.last().error, undefined);
+        assert.equal(app.last().setupTab, 'codex');
+        assert.deepEqual([...app.last().enabledProviders], []);
+        assert.equal(app.dialogs.length, 0);
+    } finally { await app.close(); }
+});
+
+test('resume preserves configuration conflicts rather than treating them as unapplied setup', async () => {
+    const workspaceState = new Map([['agent-usage-meter.collection.providers', ['claude', 'codex']]]);
+    const claude = { ...claudeSettings(), async status() { return { managed: true, configured: false, conflict: true }; } };
+    const app = fixture({ workspaceState, claude });
+    try {
+        await app.run('start');
+        assert.equal(app.last().receiverRunning, true);
+        assert.equal(app.last().claudeRunning, false);
+        assert.match(app.last().error, /Claude Code: Resolve external configuration/);
+        assert.deepEqual([...app.last().enabledProviders], ['claude', 'codex']);
+    } finally { await app.close(); }
+});
 
 test('latency warning thresholds are bounded and hook installation requires applied settings', async () => {
     for (const [configured, expected] of [[undefined, 5000], [0, 0], [250, 250], [-1, 5000], [NaN, 5000], [86400001, 5000]]) {

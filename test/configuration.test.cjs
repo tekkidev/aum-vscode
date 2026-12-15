@@ -176,7 +176,7 @@ test('old configuration backups default target details off; updates preserve cre
     await manager.apply({ ...defaults(path), files: true }, endpoint, token, command);
     assert.deepEqual(await manager.observationOptions(), { fileNames: false, domains: false });
     await manager.apply({ ...defaults(path), files: true, fileNames: true, domains: true }, endpoint, token, command);
-    assert.deepEqual(await manager.observationOptions(), { fileNames: true, domains: true });
+    assert.deepEqual(await manager.observationOptions(), { fileNames: true, domains: true, relativeNamesOnly: false });
     assert.equal(decode(await readFile(path, 'utf8')).otel.exporter['otlp-http'].headers.Authorization, `Bearer ${token}`);
     await manager.apply({ ...defaults(path), fileNames: true, domains: true }, endpoint, token, command);
     assert.deepEqual(await manager.observationOptions(), { fileNames: false, domains: false });
@@ -461,6 +461,26 @@ test('a managed setup from the earlier revision offers an update without replaci
         await manager.apply(options, endpoint, token, command);
         assert.equal((await manager.status()).needsUpdate, false);
         assert.equal(decode(await readFile(path, 'utf8')).otel.metrics_exporter['otlp-http'].endpoint, endpoint + '/v1/metrics');
+        await manager.restore(); assert.equal(await readFile(path, 'utf8'), original);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('relative-name consent from older setup does not silently enable full paths on upgrade', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-usage-meter-path-consent-'));
+    const path = join(dir, 'config.toml'); const vault = secrets(); const manager = new CodexConfiguration(vault, dir);
+    const key = 'agent-usage-meter.codex.configuration.v1'; const original = '# synthetic original settings\n';
+    try {
+        await writeFile(path, original);
+        await manager.apply({ ...defaults(path), files: true, fileNames: true, domains: true }, endpoint, token, command);
+        const saved = JSON.parse(await vault.get(key)); saved.configurationRevision = 2; await vault.store(key, JSON.stringify(saved));
+        const status = await manager.status(path, command);
+        assert.equal(status.options.fileNames, false); assert.equal(status.options.domains, true);
+        assert.equal(status.needsUpdate, true); assert.equal(status.conflict, false);
+        assert.deepEqual(await manager.observationOptions(), { fileNames: true, domains: true, relativeNamesOnly: true });
+        await manager.apply({ ...status.options, fileNames: true }, endpoint, token, command);
+        assert.deepEqual(await manager.observationOptions(), { fileNames: true, domains: true, relativeNamesOnly: false });
+        assert.equal((await manager.status()).needsUpdate, false);
+        assert.equal(JSON.parse(await vault.get(key)).files[0].original, original);
         await manager.restore(); assert.equal(await readFile(path, 'utf8'), original);
     } finally { await rm(dir, { recursive: true, force: true }); }
 });

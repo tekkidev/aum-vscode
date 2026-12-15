@@ -4,7 +4,7 @@ import { ActivityEvent, count, duration, Identity, label, object } from '../mode
 import { AgentAdapter } from './types';
 import { logRecords, timestamp } from './otlp';
 import { CompactionMetrics } from './compaction-metrics';
-import { domainName, ObservationOptions, relativeTarget } from './codex-targets';
+import { domainName, legacyRelativeTarget, ObservationOptions, targetPath } from './codex-targets';
 export { observeTargets, observeTargets as observeFiles } from './codex-targets';
 const first = (values: Map<string, unknown>, ...keys: string[]): unknown => keys.map(key => values.get(key)).find(value => value !== undefined);
 
@@ -19,7 +19,7 @@ export class CodexAdapter implements AgentAdapter {
     resetMetrics(): void { this.compactions.reset(); }
     decodeMetrics(payload: unknown, identify: Identity): ActivityEvent[] { return this.compactions.decode(payload, identify); }
     private observation: ObservationOptions = {};
-    setObservation(options: ObservationOptions): void { this.observation = { fileNames: options.fileNames === true, domains: options.domains === true }; }
+    setObservation(options: ObservationOptions): void { this.observation = { fileNames: options.fileNames === true, domains: options.domains === true, relativeNamesOnly: options.relativeNamesOnly === true }; }
     readonly id = 'codex';
     readonly title = 'OpenAI Codex';
     decodeLogs(payload: unknown, identify: Identity): ActivityEvent[] {
@@ -84,7 +84,11 @@ export class CodexAdapter implements AgentAdapter {
                 event.operation = raw.operation as ActivityEvent['operation'];
                 if (['documentation', 'source', 'other'].includes(String(raw.fileType))) { event.fileType = raw.fileType as ActivityEvent['fileType']; }
                 if (raw.targetType === 'file' || raw.targetType === 'directory') { event.targetType = raw.targetType; }
-                if (this.observation.fileNames && event.fileCategory !== 'sensitive-pattern') { event.filePath = relativeTarget(raw.filePath); }
+                if (this.observation.fileNames) {
+                    event.filePath = this.observation.relativeNamesOnly
+                        ? event.fileCategory === 'sensitive-pattern' ? undefined : legacyRelativeTarget(raw.filePath)
+                        : targetPath(raw.filePath);
+                }
             } else {
                 if (!this.observation.domains) { continue; }
                 event.domain = domainName(raw.domain);

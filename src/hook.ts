@@ -36,7 +36,7 @@ export async function runHook(args = process.argv.slice(2)): Promise<void> {
         process.stdin.on('end', () => done(Buffer.concat(chunks, size).toString('utf8'))); process.stdin.on('error', () => done());
     });
     if (!input) { return; }
-    const events = observeTargets(JSON.parse(input), identity(config.token), Date.now(), { fileNames: config.fileNames === true, domains: config.domains === true });
+    const events = observeTargets(JSON.parse(input), identity(config.token), Date.now(), { fileNames: config.fileNames === true, domains: config.domains === true, relativeNamesOnly: config.relativeNamesOnly !== false });
     if (!events.length) { return; }
     const body = JSON.stringify({ events });
     await new Promise<void>(resolve => {

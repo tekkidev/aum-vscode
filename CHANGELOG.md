@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.2
+
+### Added
+
+- Reported Copilot time to first token and reasoning-token counts, with measurement
+  coverage, model breakdowns and history/export support.
+- Cache-read trends by provider and compaction outcome summaries, including
+  reported Copilot summarization results. Compaction reports now display reported
+  Claude compaction durations.
+- Escape closes Settings, Agent setup and About. Unsaved edits still prompt for
+  confirmation.
+
+### Changed
+
+- Usage diagnostics and Response details use separate three-column blocks, with
+  latency comparison bars. Tool-share rings show up to ten groups.
+- Target help links directly to the path and domain options in Agent setup.
+- Opt-in Codex target paths identify files and directories across projects and
+  drives. Sensitive targets show warnings alongside their paths. Existing users
+  must review target settings to enable full paths.
+
+### Fixed
+
+- Global Start skips stale selections for integrations whose setup is no longer
+  applied, without interrupting configured integrations.
+
 ## 0.1.1
 
 Initial release.

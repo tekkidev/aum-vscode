@@ -17,7 +17,8 @@ export interface SetupOptions {
 export interface Secrets { get(key: string): Thenable<string | undefined> | Promise<string | undefined>; store(key: string, value: string): Thenable<void> | Promise<void>; delete(key: string): Thenable<void> | Promise<void>; }
 interface SavedFile { path: string; original: string | null; applied?: string | null; accepted: string[]; }
 interface Backup { version: 1; configurationRevision?: number; options: SetupOptions; files: SavedFile[]; }
-const configurationRevision = 2;
+const fullPathConsentRevision = 3;
+const configurationRevision = fullPathConsentRevision;
 const key = 'agent-usage-meter.codex.configuration.v1';
 const limit = 65536;
 export class SetupError extends Error {}
@@ -295,10 +296,11 @@ export class CodexConfiguration {
             return value;
         } catch { throw new SetupError('The encrypted configuration backup is invalid. No file was changed.'); }
     }
-    async observationOptions(): Promise<{ fileNames: boolean; domains: boolean }> {
+    async observationOptions(): Promise<{ fileNames: boolean; domains: boolean; relativeNamesOnly?: boolean }> {
         const saved = await this.backup();
-        return { fileNames: saved?.options.files === true && saved.options.fileNames === true,
-            domains: saved?.options.files === true && saved.options.domains === true };
+        const fileNames = saved?.options.files === true && saved.options.fileNames === true;
+        return { fileNames, domains: saved?.options.files === true && saved.options.domains === true,
+            ...(fileNames ? { relativeNamesOnly: (saved?.configurationRevision ?? 1) < fullPathConsentRevision } : {}) };
     }
     async status(path?: string, command?: string): Promise<{ options?: SetupOptions; managed: boolean; conflict: boolean; needsUpdate?: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' }> {
         const saved = await this.backup();
@@ -322,7 +324,9 @@ export class CodexConfiguration {
             const current = await read(join(dirname(saved.options.path), 'hooks.json'));
             if (hasHook(hookDocument(current).list, command)) hook = 'installed';
         }
-        return { options: saved.options, managed: true, conflict, hook, needsUpdate: (saved.configurationRevision ?? 1) < configurationRevision };
+        // Keep the earlier collection contract until the expanded path option is explicitly applied.
+        const options = (saved.configurationRevision ?? 1) < fullPathConsentRevision ? { ...saved.options, fileNames: false } : saved.options;
+        return { options, managed: true, conflict, hook, needsUpdate: (saved.configurationRevision ?? 1) < configurationRevision };
     }
     private async lock<T>(run: () => Promise<T>): Promise<T> {
         return withConfigurationLock(this.coordinationDirectory, run);

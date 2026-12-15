@@ -36,7 +36,7 @@ test('latency uses nearest-rank samples, tool sizes stay bytes and model groups 
     events.push(event(50, { kind: 'api', durationMs: 100, attempt: 2 }), event(51, { durationMs: 100 }), event(52, { adapter: 'copilot', durationMs: 300 }), event(53, { adapter: 'codex' }));
     const d = usageDiagnostics(events);
     assert.equal(d.toolLatency.median, 9.5); assert.equal(d.toolLatency.p95, 18); assert.equal(d.requestLatency.samples, 2); assert.equal(d.requestLatency.median, 200); assert.equal(d.requestLatency.p95, 300);
-    assert.equal(d.highestAttempt, 2); assert.equal(d.tools[0].outputBytes, 0); assert.equal(d.tools[0].outputSamples, 1); assert.equal(d.tools[0].inputBytes, undefined);
+    assert.equal(d.tools[0].outputBytes, 0); assert.equal(d.tools[0].outputSamples, 1); assert.equal(d.tools[0].inputBytes, undefined);
     assert.equal(d.models.length, 3);
     const recent = usageDiagnostics(Array.from({ length: 150 }, (_, i) => event(i, { inputTokens: i }))).inputs;
     assert.equal(recent.length, 120); assert.equal(recent[0].inputTokens, 30);
@@ -117,16 +117,74 @@ test('authenticated metric ingestion shares receiver protections and does not in
 test('new diagnostics survive SQLite reopen and additive JSON/CSV exports with existing version-one records', async () => {
     const dir = await fs.mkdtemp(join(tmpdir(), 'agent-usage-meter-diagnostics-'));
     let history = new LocalHistory(resolve(__dirname, '../dist/history-worker.cjs'), dir);
-    const events = [event(1, { inputTokens: 100, outputTokens: 10, cachedTokens: 60, cacheWriteTokens: 20, costUsdMicros: 123 }), event(2, { kind: 'tool', toolOutputBytes: 2000 }), event(3, { kind: 'compaction', compactionCount: 2, compactionType: 'remote' })];
+    const events = [event(1, { inputTokens: 100, outputTokens: 10, cachedTokens: 60, cacheWriteTokens: 20, costUsdMicros: 123, reasoningTokens: 5, firstTokenMs: 0 }), event(2, { kind: 'tool', toolOutputBytes: 2000 }), event(3, { kind: 'compaction', compactionCount: 2, compactionType: 'remote' })];
     try {
         await history.configure(7, 1000); await history.save({ events, spans: [] }); await history.close();
         history = new LocalHistory(resolve(__dirname, '../dist/history-worker.cjs'), dir);
         const restored = await history.configure(7, 1000);
         assert.deepEqual(usageDiagnostics(restored.events), usageDiagnostics(events));
         assert.deepEqual(activityBuckets(restored.events, 15), activityBuckets(events, 15));
-        const json = JSON.parse(exportText(restored, 'json')); assert.equal(json.schemaVersion, 1); assert.equal(json.events[0].cacheWriteTokens, 20);
-        const csv = exportText(restored, 'csv'); assert.match(csv, /"costUsdMicros"/); assert.match(csv, /"toolOutputBytes"/);
-        const dirty = safeSnapshot({ events: [event(1, { inputTokens: 10, cachedTokens: 8, cacheWriteTokens: 8, toolOutputBytes: -1, costUsdMicros: Infinity, rawBody: 'PRIVATE' })], spans: [] }, 86400000, 5000);
-        assert.equal(dirty.events[0].cachedTokens, undefined); assert.equal(dirty.events[0].cacheWriteTokens, undefined); assert.equal(dirty.events[0].toolOutputBytes, undefined); assert.ok(!JSON.stringify(dirty).includes('PRIVATE'));
+        const json = JSON.parse(exportText(restored, 'json')); assert.equal(json.schemaVersion, 1); assert.equal(json.events[0].cacheWriteTokens, 20); assert.equal(json.events[0].reasoningTokens, 5); assert.equal(json.events[0].firstTokenMs, 0);
+        const csv = exportText(restored, 'csv'); assert.match(csv, /"costUsdMicros"/); assert.match(csv, /"toolOutputBytes"/); assert.match(csv, /"reasoningTokens"/); assert.match(csv, /"firstTokenMs"/);
+        const dirty = safeSnapshot({ events: [event(1, { inputTokens: 10, cachedTokens: 8, cacheWriteTokens: 8, toolOutputBytes: -1, costUsdMicros: Infinity, reasoningTokens: 1000, outputTokens: 10, firstTokenMs: 2000, durationMs: 100, rawBody: 'PRIVATE' })], spans: [] }, 86400000, 5000);
+        assert.equal(dirty.events[0].reasoningTokens, undefined); assert.equal(dirty.events[0].firstTokenMs, undefined); assert.equal(dirty.events[0].cachedTokens, undefined); assert.equal(dirty.events[0].cacheWriteTokens, undefined); assert.equal(dirty.events[0].toolOutputBytes, undefined); assert.ok(!JSON.stringify(dirty).includes('PRIVATE'));
     } finally { await history.close(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('Copilot first-token timing uses milliseconds and reasoning remains a subset of output', () => {
+    const now = Date.now();
+    const decode = (attrs, operation = 'chat') => new CopilotAdapter().decode({ traceId: '1'.repeat(32), spanId: '2'.repeat(16),
+        startTime: now - 1000, endTime: now, status: { code: 1 }, attributes: { 'gen_ai.operation.name': operation,
+            'gen_ai.usage.output_tokens': 100, ...attrs } }, identify)[0];
+    const measured = decode({ 'gen_ai.usage.reasoning.output_tokens': 40, 'gen_ai.usage.reasoning_tokens': 90, 'copilot_chat.time_to_first_token': 125.5 });
+    assert.equal(measured.reasoningTokens, 40); assert.equal(measured.firstTokenMs, 125.5); assert.equal(measured.outputTokens, 100);
+    assert.equal(decode({ 'gen_ai.usage.reasoning_tokens': 0, 'copilot_chat.time_to_first_token': 0 }).reasoningTokens, 0);
+    assert.equal(decode({ 'gen_ai.usage.reasoning.output_tokens': -1, 'gen_ai.usage.reasoning_tokens': 50 }).reasoningTokens, undefined, 'An invalid canonical field does not silently select a different measurement.');
+    for (const invalid of [-1, Infinity, 'PRIVATE', 1001]) assert.equal(decode({ 'copilot_chat.time_to_first_token': invalid }).firstTokenMs, undefined);
+    assert.equal(decode({ 'gen_ai.usage.reasoning.output_tokens': 101 }).reasoningTokens, undefined);
+    assert.equal(decode({ 'copilot_chat.time_to_first_token': 5 }, 'execute_tool').firstTokenMs, undefined);
+    assert.equal(decode({}).firstTokenMs, undefined);
+});
+
+test('reasoning coverage and first-token distributions do not inflate output or request counts', () => {
+    const records = [event(1, { adapter: 'copilot', inputTokens: 10, outputTokens: 100, reasoningTokens: 40, firstTokenMs: 100 }),
+        event(2, { adapter: 'copilot', inputTokens: 90, outputTokens: 900, reasoningTokens: 0, firstTokenMs: 300 }),
+        event(3, { outputTokens: 10000 }), event(4, { reasoningTokens: 20 }), event(5, { kind: 'api', reasoningTokens: 999, firstTokenMs: 999 })];
+    const d = usageDiagnostics(records);
+    assert.equal(d.reasoningTokens, 60); assert.equal(d.reasoningSamples, 3); assert.equal(d.reasoningShare, 4); assert.equal(d.reasoningShareSamples, 2);
+    assert.equal(d.models.find(g => g.adapter === 'copilot').outputTokens, 1000); assert.equal(d.models.find(g => g.adapter === 'claude').measuredResponses, 0);
+    assert.equal(d.firstToken.samples, 2); assert.equal(d.firstToken.median, 200); assert.equal(d.firstToken.p95, 300);
+    assert.equal(d.models.find(g => g.adapter === 'copilot').firstToken.median, 200);
+    assert.equal(usageDiagnostics([event(1, { outputTokens: 0, reasoningTokens: 0, firstTokenMs: 0 })]).firstToken.median, 0);
+    assert.equal(usageDiagnostics([]).reasoningTokens, undefined);
+});
+
+test('cache timelines weight matched responses per provider, preserve missing intervals and stay bounded', () => {
+    const start = Date.now() - 3600000;
+    const records = [event(1, { timestamp: start, adapter: 'codex', inputTokens: 100, cachedTokens: 100 }),
+        event(2, { timestamp: start + 1, adapter: 'codex', inputTokens: 900, cachedTokens: 0 }),
+        event(3, { timestamp: start, adapter: 'copilot', inputTokens: 100, cachedTokens: 50 }),
+        event(4, { timestamp: start + 3600000, adapter: 'codex', inputTokens: 100, cachedTokens: 0 }),
+        event(5, { timestamp: start + 100, inputTokens: 9999 })];
+    const trend = usageDiagnostics(records).cacheTimeline;
+    assert.ok(trend.series.every(s => s.points.length <= 24));
+    assert.equal(trend.series.find(s => s.adapter === 'codex').points[0].ratio, 10);
+    assert.equal(trend.series.find(s => s.adapter === 'copilot').points[0].ratio, 50);
+    assert.equal(trend.series[0].points[1].ratio, undefined, 'An unobserved interval is a gap, not a zero.');
+    assert.equal(trend.series[0].points.at(-1).ratio, 0);
+    assert.equal(usageDiagnostics([event(1, { inputTokens: 0, cachedTokens: 0 })]).cacheTimeline.series[0].points[0].ratio, undefined);
+    assert.deepEqual(usageDiagnostics([]).cacheTimeline.series, []);
+});
+
+test('summarization outcomes keep cumulative streams separate and never infer Codex success', () => {
+    const now = Date.now(), adapter = new CopilotAdapter();
+    const sample = (value, end, outcome) => adapter.decode(metric(value, now + end, { sdk: true, start: now - 1000, attrs: { outcome } }), identify);
+    const events = [...sample(40, 0, 'applied'), ...sample(2, 1, 'failed'), ...sample(43, 2, 'applied'), ...sample(3, 3, 'failed')];
+    const d = usageDiagnostics(events);
+    assert.equal(d.compactionCount, 4);
+    assert.deepEqual(d.compactionOutcomes, [{ outcome: 'success', count: 3 }, { outcome: 'error', count: 1 }, { outcome: 'unknown', count: 0 }]);
+    const codex = new CodexAdapter().decodeMetrics(metric(1, now, { cumulative: false, attrs: { outcome: 'applied', success: 'true' } }), identify)[0];
+    assert.equal(codex.outcome, 'unknown');
+    const unknown = new CopilotAdapter().decode(metric(1, now, { sdk: true, cumulative: false, attrs: { outcome: 'PRIVATE_VALUE' } }), identify)[0];
+    assert.equal(unknown.outcome, 'unknown'); assert.ok(!JSON.stringify(unknown).includes('PRIVATE_VALUE'));
 });

@@ -96,7 +96,7 @@ async function main() {
         await dashboard.locator('.header-actions [data-action=settings]').click();
         await dashboard.locator('#settings-panel').waitFor({ state: 'visible' });
         await dashboard.locator('#setting-theme').selectOption('light');
-        await dashboard.locator('#about-toggle').click();
+        await dashboard.locator('#setting-theme').press('Escape');
         const discard = page.locator('.monaco-dialog-box').filter({ hasText: 'Discard unsaved changes?' });
         await discard.getByRole('button', { name: 'Cancel', exact: true }).click();
         assert.equal(await dashboard.locator('#settings-panel').isVisible(), true);
@@ -106,8 +106,16 @@ async function main() {
         await dashboard.locator('#about-panel').waitFor({ state: 'visible' });
         assert.equal(await dashboard.locator('#settings-panel').isVisible(), false);
         assert.equal(await dashboard.locator('#dashboard-content').isVisible(), false);
-        await dashboard.locator('#about-close').click();
+        await dashboard.locator('#about-close').press('Escape');
         await dashboard.locator('#dashboard-content').waitFor({ state: 'visible' });
+        await dashboard.locator('[aria-controls=targets-help]').focus();
+        await dashboard.locator('[aria-controls=targets-help]').press('Tab');
+        await dashboard.locator('#targets-help [data-target-focus]').press('Enter');
+        await dashboard.locator('#setup-panel').waitFor({ state: 'visible' });
+        await dashboard.waitForFunction(() => document.activeElement?.matches('[name=observation][value=files]'));
+        assert.equal(await dashboard.locator('[name=observation][value=files]').isChecked(), false, 'A help link opens setup without enabling observation.');
+        await dashboard.locator('[data-action=setup-close]').press('Escape');
+        await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
         await dashboard.locator('.header-actions [data-action=settings]').click();
         await dashboard.locator('#settings-panel').waitFor({ state: 'visible' });
         assert.equal(await dashboard.locator('#setting-theme').inputValue(), 'system');
@@ -167,11 +175,15 @@ async function main() {
         assert.ok(!hookCommand.includes(process.env.AGENT_USAGE_METER_TEST_EXTENSION || resolve(__dirname, '..')), 'The hook does not point into a versioned extension directory.');
         const metadata = spawnSync(process.execPath, [helper, '--config', helperConfig], {
             input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'read_file', tool_use_id: 'synthetic-target', session_id: 'synthetic',
-                cwd: workspace, tool_input: { path: join(workspace, 'docs', 'guide.md'), url: 'https://docs.example.test/private?token=SYNTHETIC_SECRET' } }),
+                cwd: workspace, tool_input: { path: join(workspace, 'docs', 'guide.md'), paths: [join(directory, 'outside-workspace.ts'), join(directory, '.ssh', 'id_ed25519')], url: 'https://docs.example.test/private?token=SYNTHETIC_SECRET' } }),
             encoding: 'utf8', timeout: 5000, env: { ...process.env, OTEL_SDK_DISABLED: 'true', OTEL_PROPAGATORS: 'none' },
         });
         assert.equal(metadata.status, 0); assert.equal(metadata.stdout, ''); assert.equal(metadata.stderr, '');
         await dashboard.locator('#targets').filter({ hasText: 'docs/guide.md' }).waitFor({ state: 'attached' });
+        assert.ok((await dashboard.locator('#targets').innerText()).includes(join(workspace, 'docs', 'guide.md')));
+        assert.ok((await dashboard.locator('#targets').innerText()).includes(join(directory, 'outside-workspace.ts')));
+        assert.ok((await dashboard.locator('#targets tr.caution').innerText()).includes(join(directory, '.ssh', 'id_ed25519')));
+        assert.equal(await dashboard.locator('#warnings').innerText(), '1');
         await dashboard.locator('#domains').filter({ hasText: 'docs.example.test' }).waitFor({ state: 'attached' });
         assert.equal(await dashboard.locator('#recent').innerText().then(text => text.includes('SYNTHETIC_SECRET')), false);
         {
@@ -275,13 +287,15 @@ async function main() {
             startTime: Date.now() - 10, endTime: Date.now(), status: { code: 1 },
             attributes: { 'gen_ai.operation.name': operation, 'gen_ai.conversation.id': 'synthetic-session', ...attributes } });
         const exported = [event('invoke_agent', '1', { 'gen_ai.usage.input_tokens': 10000 }),
-            event('chat', '2', { 'gen_ai.request.model': 'synthetic-model', 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 20, 'gen_ai.usage.cache_read.input_tokens': 60, 'gen_ai.usage.cache_creation.input_tokens': 10 }),
+            event('chat', '2', { 'gen_ai.request.model': 'synthetic-model', 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 20, 'gen_ai.usage.reasoning.output_tokens': 8, 'copilot_chat.time_to_first_token': 5, 'gen_ai.usage.cache_read.input_tokens': 60, 'gen_ai.usage.cache_creation.input_tokens': 10 }),
             event('execute_tool', '3', { 'gen_ai.tool.name': 'synthetic_assistant_tool' })];
         await appendFile(exportPath, exported.map(item => JSON.stringify(item) + '\n').join(''));
         await dashboard.locator('#tools').filter({ hasText: 'synthetic_assistant_tool' }).waitFor({ state: 'attached' });
         await dashboard.waitForFunction(() => document.getElementById('cache-ratio').textContent === '60%');
+        assert.equal(await dashboard.locator('#reasoning-total').innerText(), '8');
+        assert.match(await dashboard.locator('#latency-diagnostics').innerText(), /Time to first token.*5 ms/s);
         const sdkNow = Date.now(), sdkStart = sdkNow - 1000;
-        await appendFile(exportPath, [compactionMetric(5, sdkNow, { sdk: true, start: sdkStart }), compactionMetric(6, sdkNow + 1, { sdk: true, start: sdkStart })].map(item => JSON.stringify(item) + '\n').join(''));
+        await appendFile(exportPath, [compactionMetric(5, sdkNow, { sdk: true, start: sdkStart, attrs: { outcome: 'applied' } }), compactionMetric(6, sdkNow + 1, { sdk: true, start: sdkStart, attrs: { outcome: 'applied' } })].map(item => JSON.stringify(item) + '\n').join(''));
         await dashboard.waitForFunction(() => document.getElementById('compaction-total').textContent === '1');
 
         assert.equal(await dashboard.locator('#calls').innerText(), '1'); assert.equal(await dashboard.locator('#tokens').innerText(), '120');

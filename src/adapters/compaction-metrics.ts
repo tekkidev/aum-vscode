@@ -70,6 +70,12 @@ export class CompactionMetrics {
             while (this.seen.size > 1000) this.seen.delete(this.seen.keys().next().value!);
             if (delta > 1000000 || !baseline && delta === 0) continue;
             const event: ActivityEvent = { id: identify('compaction:' + p.series + ':' + p.start + ':' + p.end), adapter: this.provider, kind: 'compaction', timestamp: p.end, outcome: 'unknown', compactionCount: delta };
+            // Copilot reports applied/failed on the summarization counter. Codex supplies no outcome.
+            if (this.provider === 'copilot') {
+                const outcome = p.attrs.get('outcome');
+                if (outcome === 'applied') event.outcome = 'success';
+                else if (outcome === 'failed') event.outcome = 'error';
+            }
             const session = p.attrs.get('conversation.id') ?? p.attrs.get('gen_ai.conversation.id');
             if (typeof session === 'string' && session.length <= 256) event.session = identify(session);
             event.model = label(p.attrs.get('model') ?? p.attrs.get('gen_ai.request.model'));

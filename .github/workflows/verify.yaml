@@ -35,14 +35,14 @@ jobs:
         run: npm ci --ignore-scripts --no-fund
       - name: Lint maintained JavaScript
         run: npm run lint
-      - name: Check types and synthetic behavior
-        run: npm test
-      - name: Test dashboard rendering and privacy controls
-        run: npm run test:ui
-      - name: Audit runtime and build dependencies
-        run: npm audit --include=dev
       - name: Build VSIX
         run: npm run package -- --out "$RUNNER_TEMP/agent-usage-meter.vsix"
+      - name: Check compiled synthetic behavior
+        run: node --test test/*.test.cjs
+      - name: Test dashboard rendering and privacy controls
+        run: node test/browser.cjs
+      - name: Audit runtime and build dependencies
+        run: npm audit --include=dev
       - name: Validate packaged identity and contents
         run: node scripts/verify-vsix.cjs "$RUNNER_TEMP/agent-usage-meter.vsix"
       - name: Upload VSIX for editor tests and release

@@ -12,7 +12,7 @@ function demoEvents(now = Date.now()) {
     result.push({ id: 'demo-warning', adapter: 'codex', kind: 'file', tool: 'read_file', session: 'demo-session', timestamp: now - 20000,
         outcome: 'unknown', fileCategory: 'sensitive-pattern', operation: 'read' });
     result.push({ id: 'target-doc', adapter: 'codex', kind: 'file', timestamp: now - 10000, session: 'demo-session',
-        tool: 'read_file', outcome: 'unknown', fileCategory: 'other', fileType: 'documentation', targetType: 'file', filePath: 'docs/guide.md', operation: 'read' });
+        tool: 'read_file', outcome: 'unknown', fileCategory: 'other', fileType: 'documentation', targetType: 'file', filePath: '/work/example/docs/guide.md', operation: 'read' });
     result.push({ id: 'target-domain', adapter: 'codex', kind: 'web', timestamp: now - 9000, session: 'demo-session', tool: 'fetch_document', outcome: 'unknown', domain: 'docs.example.test' });
     result.push({ id: 'api-error', adapter: 'codex', kind: 'api', timestamp: now - 8000, outcome: 'unknown', httpStatus: 429, attempt: 2 });
     for (const [i, decision] of ['approved', 'denied', 'unknown'].entries()) {
@@ -45,19 +45,20 @@ function screenshotEvents(now = Date.now()) {
                 const cached = Math.floor(input * (minute === 4 && adapter === 'claude' ? .25 : .58 + random() * .35));
                 const output = 70 + Math.floor(random() ** 2 * 2200);
                 result.push({ id: 'screenshot-model-' + minute + '-' + i + '-' + response, adapter, kind: 'model', model: ['example-code-model', 'example-assistant-model', 'example-reasoning-model'][i], session: 'example-' + adapter,
-                    timestamp: now - minute * 60000 - 55000 + Math.floor(random() * 52000), durationMs: adapter === 'copilot' ? 250 + Math.floor(random() * 1600) : undefined, outcome: 'success', inputTokens: input, cachedTokens: cached, cacheWriteTokens: adapter === 'codex' ? undefined : Math.floor(input * .05), costUsdMicros: adapter === 'claude' ? Math.round((input - cached * .9) * 2.5 + output * 8) : undefined, outputTokens: output });
+                    timestamp: now - minute * 60000 - 55000 + Math.floor(random() * 52000), durationMs: adapter === 'copilot' ? 250 + Math.floor(random() * 1600) : undefined, outcome: 'success', inputTokens: input, cachedTokens: cached, cacheWriteTokens: adapter === 'codex' ? undefined : Math.floor(input * .05), costUsdMicros: adapter === 'claude' ? Math.round((input - cached * .9) * 2.5 + output * 8) : undefined, outputTokens: output, reasoningTokens: adapter === 'copilot' && random() > .15 ? Math.floor(output * (.2 + random() * .5)) : undefined, firstTokenMs: adapter === 'copilot' && random() > .15 ? 80 + Math.floor(random() ** 2 * 150) : undefined });
             }
         }
     }
     // Keep a measured response in the current minute for the recent token readouts.
     result.findLast(event => event.kind === 'model').timestamp = now - 1000;
-    result.push({ id: 'screenshot-target', adapter: 'codex', kind: 'file', session: 'example-codex', timestamp: now - 8000, tool: 'read_file', outcome: 'unknown', fileCategory: 'other', fileType: 'documentation', targetType: 'file', filePath: 'docs/guide.md', operation: 'read' });
-    result.push({ id: 'screenshot-warning', adapter: 'codex', kind: 'file', session: 'example-codex', timestamp: now - 7000, tool: 'read_file', outcome: 'unknown', fileCategory: 'sensitive-pattern', operation: 'read' });
+    result.push({ id: 'screenshot-target', adapter: 'codex', kind: 'file', session: 'example-codex', timestamp: now - 8000, tool: 'read_file', outcome: 'unknown', fileCategory: 'other', fileType: 'documentation', targetType: 'file', filePath: '/work/example/docs/guide.md', operation: 'read' });
+    result.push({ id: 'screenshot-warning', adapter: 'codex', kind: 'file', session: 'example-codex', timestamp: now - 7000, tool: 'read_file', outcome: 'unknown', fileCategory: 'sensitive-pattern', filePath: '/work/example/.env', operation: 'read' });
     result.push({ id: 'screenshot-domain', adapter: 'codex', kind: 'web', session: 'example-codex', timestamp: now - 6000, tool: 'fetch_document', outcome: 'unknown', domain: 'docs.example.test' });
     for (let i = 0; i < 18; i++) result.push({ id: 'screenshot-api-' + i, adapter: i % 2 ? 'codex' : 'claude', kind: 'api', timestamp: now - i * 40000 - 3000, durationMs: 250 + i * 113 % 1500, outcome: i === 7 ? 'error' : 'success', httpStatus: i === 7 ? 429 : 200, attempt: 1 });
     for (let i = 0; i < 8; i++) result.push({ id: 'screenshot-decision-' + i, adapter: 'codex', kind: 'decision', timestamp: now - i * 80000 - 1000, tool: i % 2 ? 'apply_patch' : 'read_file', outcome: 'unknown', decision: i === 3 ? 'denied' : 'approved' });
-    result.push({ id: 'screenshot-compaction', adapter: 'claude', kind: 'compaction', session: 'example-claude', timestamp: now - 300000, outcome: 'success', compactionCount: 1, compactionType: 'auto', preTokens: 60000, postTokens: 20000 });
+    result.push({ id: 'screenshot-compaction', adapter: 'claude', kind: 'compaction', session: 'example-claude', timestamp: now - 300000, outcome: 'success', compactionCount: 1, compactionType: 'auto', preTokens: 60000, postTokens: 20000, durationMs: 3200 });
     result.push({ id: 'screenshot-counter', adapter: 'codex', kind: 'compaction', timestamp: now - 180000, outcome: 'unknown', compactionCount: 2, compactionType: 'remote' });
+    result.push({ id: 'screenshot-failed-compaction', adapter: 'copilot', kind: 'compaction', timestamp: now - 120000, outcome: 'error', compactionCount: 1 });
     return result.sort((a, b) => a.timestamp - b.timestamp);
 }
 module.exports = { demoEvents, screenshotEvents };

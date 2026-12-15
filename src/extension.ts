@@ -485,12 +485,16 @@ class Dashboard {
                 } catch (error) { errors.push(providerName(id) + ': ' + actionError(error)); }
             }
         }
+        let resumed = false;
         for (const id of selected) {
-            try { await this.enableProvider(id); }
-            catch (error) { errors.push(providerName(id) + ': ' + actionError(error)); }
+            try {
+                const running = await this.collection.resume(id);
+                if (!this.disposed) await this.rememberProvider(id, running);
+                resumed ||= running;
+            } catch (error) { errors.push(providerName(id) + ': ' + actionError(error)); }
         }
         if (errors.length) this.error = errors.join(' ');
-        return selected.length > 0;
+        return resumed;
     }
     private async enableProvider(selected: Provider): Promise<void> {
         await this.collection.start(selected);

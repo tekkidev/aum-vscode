@@ -52,7 +52,7 @@ test('persistence bounds rows, redacts opted-out names through replacement, and 
 test('exports retain only allowed metadata and CSV cells cannot execute spreadsheet formulas', async () => {
     const v = event(); const data = safeSnapshot(snapshot([{ ...v, token: 'SYNTHETIC_SECRET', arguments: 'SYNTHETIC_RAW', filePath: '/private/.env', domain: '127.0.0.1' }]), 86400000, 5000);
     const json = exportText(data, 'json'); assert.ok(!json.includes('SYNTHETIC_')); assert.ok(!json.includes('/private/')); assert.ok(!json.includes('127.0.0.1'));
-    const formula = safeSnapshot(snapshot([{ ...v, tool: '-formula', filePath: '=formula.md' }]), 86400000, 5000);
+    const formula = safeSnapshot(snapshot([{ ...v, kind: 'file', tool: '-formula', filePath: '=formula.md' }]), 86400000, 5000);
     assert.match(exportText(formula, 'csv'), /"'-formula"/); assert.match(exportText(formula, 'csv'), /"'=formula.md"/);
     const history = new LocalHistory(worker, undefined); try { assert.ok(Buffer.from(await history.exportSqlite(data)).subarray(0, 16).equals(Buffer.from('SQLite format 3\0'))); } finally { await history.close(); }
 });
@@ -91,5 +91,30 @@ test('failed atomic writes preserve the existing file and a retry saves the pend
         assert.equal(await readFile(target, 'utf8'), 'SYNTHETIC_UNTOUCHED');
         await rm(path); await writeFile(path, previous); await history.save(next);
         assert.equal((await history.configure(30, 1000)).events[0].id, next.events[0].id);
+    } finally { await history.close(); }
+}));
+
+test('full sensitive target paths survive SQLite restart and exports and opt-out removes them', async () => fixture(async dir => {
+    let history = new LocalHistory(worker, dir);
+    const raw = snapshot([
+        { ...event(1), kind: 'file', fileCategory: 'other', filePath: '/synthetic/sibling/src/example.ts' },
+        { ...event(2), kind: 'file', fileCategory: 'sensitive-pattern', filePath: '/synthetic/sibling/.env' },
+    ]);
+    const safe = safeSnapshot(raw, 86400000, 1000);
+    assert.equal(safe.events[0].filePath, '/synthetic/sibling/src/example.ts');
+    assert.equal(safe.events[1].filePath, '/synthetic/sibling/.env');
+    try {
+        await history.configure(7, 1000); await history.save(safe); await history.close();
+        history = new LocalHistory(worker, dir); const restored = await history.configure(7, 1000);
+        assert.equal(restored.events[0].filePath, '/synthetic/sibling/src/example.ts');
+        assert.equal(restored.events[1].filePath, '/synthetic/sibling/.env');
+        assert.equal(restored.events[1].fileCategory, 'sensitive-pattern');
+        assert.ok(exportText(restored, 'json').includes('/synthetic/sibling/src/example.ts'));
+        assert.ok(exportText(restored, 'csv').includes('/synthetic/sibling/src/example.ts'));
+        const store = new (require('../out/model').ActivityStore)(); store.restore(restored.events); store.redactTargets({});
+        await history.save(snapshot(store.snapshot()));
+        const bytes = await readFile(join(dir, 'history.sqlite'));
+        assert.ok(!bytes.includes(Buffer.from('/synthetic/sibling/src/example.ts')));
+        assert.ok(!bytes.includes(Buffer.from('/synthetic/sibling/.env')));
     } finally { await history.close(); }
 }));

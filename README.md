@@ -15,7 +15,8 @@ and latency, or follow activity from a single session.
 
 - Compare providers, tools and models, and filter by source or session.
 - Chart tool calls and input/output tokens, with per-minute maxima and recent values.
-- Compare cache reuse, request sizes, latency percentiles and reported cost estimates.
+- Compare cache trends, request sizes, first-token timing, reasoning-token counts
+  and reported cost estimates.
 - Inspect reported API requests, compactions, approval decisions and session traces.
 - Optionally observe explicit Codex file targets and URL domains.
 - Keep local SQLite history and export JSON, CSV or SQLite.
@@ -58,10 +59,11 @@ to keep it between VS Code sessions, turn on local SQLite history in **Settings*
 You can also adjust display and export preferences there.
 
 SQLite history is not encrypted or included in Settings Sync. Exports can contain
-target names and domains you chose to keep, so check them before sharing.
+full file paths, including sensitive targets, and domains you chose to keep.
+Check exports before sharing.
 
 The extension keeps selected metadata. **Prompts, responses and file contents are
-not retained.** Target names and domains are off by default. If a measurement is
+not retained.** File paths and domains are off by default. If a measurement is
 missing, the dashboard leaves it unknown. Target observations cover supported tool
 inputs and cannot provide a complete file-access audit.
 
