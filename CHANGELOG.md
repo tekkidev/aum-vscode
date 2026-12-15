@@ -23,6 +23,8 @@
 
 ### Fixed
 
+- Hardened configuration, history and assistant-export reads against file replacement
+  races.
 - Global Start skips stale selections for integrations whose setup is no longer
   applied, without interrupting configured integrations.
 

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Vadim Bakhrenkov
 // SPDX-License-Identifier: MIT
-import { constants } from 'node:fs';
-import { open, mkdir, rename, rm, lstat } from 'node:fs/promises';
+import { open, mkdir, rename, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { object } from './model';
+import { openRegularFile } from './regular-file';
 
 export interface SetupOptions {
     path: string;
@@ -40,14 +40,12 @@ export function validateOptions(value: unknown): SetupOptions {
     return { path: resolve(v.path), disableAnalytics: v.disableAnalytics, disableFeedback: v.disableFeedback, files: v.files, fileNames: v.files && v.fileNames === true, domains: v.files && v.domains === true };
 }
 
-/** Read only regular, bounded UTF-8 files. Never follow a config-file symlink. */
+/** Read only regular, bounded UTF-8 files. Reject symbolic-link configuration files. */
 async function read(path: string): Promise<string | null> {
     try {
-        if ((await lstat(path)).isSymbolicLink()) { throw new SetupError('Symbolic-link configuration files are not modified. Choose the real user configuration file.'); }
-        const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+        const { file, stat } = await openRegularFile(path);
         try {
-            const stat = await file.stat();
-            if (!stat.isFile() || stat.size > limit) { throw new SetupError('Configuration must be a regular file no larger than 64 KiB.'); }
+            if (stat.size > limit) { throw new SetupError('Configuration must be a regular file no larger than 64 KiB.'); }
             const bytes = Buffer.alloc(limit + 1);
             let count = 0;
             while (count < bytes.length) {
@@ -59,6 +57,7 @@ async function read(path: string): Promise<string | null> {
         } finally { await file.close(); }
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return null; }
+        if ((error as NodeJS.ErrnoException).code === 'ELOOP') { throw new SetupError('Symbolic-link configuration files are not modified. Choose the real user configuration file.'); }
         if (error instanceof SetupError) { throw error; }
         throw new SetupError('Cannot read configuration. Check permissions, UTF-8 encoding and whether the file is a symbolic link.');
     }

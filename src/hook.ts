@@ -1,20 +1,18 @@
 // Copyright (c) 2026 Vadim Bakhrenkov
 // SPDX-License-Identifier: MIT
-import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
 import { request } from 'node:http';
 import { observeTargets } from './adapters/codex';
 import { identity, object } from './model';
+import { openRegularFile } from './regular-file';
 
 /** Observation must never deny a tool or write tool data to stdout/stderr. */
 export async function runHook(args = process.argv.slice(2)): Promise<void> {
     if (args.length !== 2 || args[0] !== '--config') { return; }
     const path = args[1]!;
-    if ((await lstat(path)).isSymbolicLink()) return;
-    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+    const { file, stat } = await openRegularFile(path);
     let text: string;
     try {
-        const stat = await file.stat(); if (!stat.isFile() || stat.size > 4096) return;
+        if (stat.size > 4096) return;
         const bytes = Buffer.alloc(4097); let size = 0;
         while (size < bytes.length) { const result = await file.read(bytes, size, bytes.length - size, size); if (!result.bytesRead) break; size += result.bytesRead; }
         if (size > 4096) return;

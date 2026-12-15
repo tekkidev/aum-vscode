@@ -157,12 +157,12 @@ async function main() {
         const applied = await readFile(config, 'utf8'); const token = applied.match(/Bearer ([a-f0-9]{64})/)?.[1];
         assert.ok(token, 'The local receiver credential was written only to the synthetic config.');
         assert.equal(JSON.parse(await readFile(join(directory, 'hooks.json'), 'utf8')).hooks.PostToolUse.length, 1);
-        assert.equal((await fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        assert.equal((await fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
             body: JSON.stringify(envelope([log('codex.tool_result', { tool_name: 'synthetic_read', success: true })])) })).status, 200);
         await dashboard.locator('#calls').filter({ hasText: '1' }).waitFor({ state: 'attached' });
         await dashboard.locator('#chart .calls-bar').waitFor({ state: 'attached' });
         const metricNow = Date.now(), metricStart = metricNow - 1000;
-        for (const [value, time] of [[10, metricNow], [11, metricNow + 1]]) assert.equal((await fetch('http://127.0.0.1:' + port + '/v1/metrics', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(compactionMetric(value, time, { start: metricStart })) })).status, 200);
+        for (const [value, time] of [[10, metricNow], [11, metricNow + 1]]) assert.equal((await fetch('http://127.0.0.1:' + port + '/v1/metrics', { method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(compactionMetric(value, time, { start: metricStart })) })).status, 200);
         await dashboard.waitForFunction(() => document.getElementById('compaction-total').textContent === '1');
 
         assert.equal(await dashboard.locator('.metrics article').count(), 6);
@@ -268,7 +268,7 @@ async function main() {
         await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
         await dashboard.locator('#notice').filter({ hasText: 'Previous configuration restored' }).waitFor({ state: 'attached' });
         assert.equal(await readFile(config, 'utf8'), original);
-        await assert.rejects(fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', body: '{}' }));
+        await assert.rejects(fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', redirect: 'error', body: '{}' }));
         assert.equal(await dashboard.locator('#setup-restore').isEnabled(), false);
         await showDashboard(); await dashboard.locator('#source').selectOption('copilot');
         await openProvider('copilot');
@@ -315,7 +315,7 @@ async function main() {
         assert.equal(await dashboard.locator('#calls').innerText(), '2');
         assert.equal(await dashboard.locator('#split-calls .codex strong').innerText(), '1');
         assert.equal(await dashboard.locator('#split-calls .copilot strong').innerText(), '1');
-        const sendTool = async name => fetch('http://127.0.0.1:' + port + '/v1/logs', { method: 'POST',
+        const sendTool = async name => fetch('http://127.0.0.1:' + port + '/v1/logs', { method: 'POST', redirect: 'error',
             headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
             body: JSON.stringify(envelope([log('codex.tool_result', { tool_name: name, success: true, duration_ms: 40 })])) });
         assert.equal((await sendTool('synthetic_second_tool')).status, 200);
@@ -393,7 +393,7 @@ async function main() {
             log('api_request', { model: 'synthetic-model', input_tokens: 100, output_tokens: 20, cache_read_tokens: 50, cache_creation_tokens: 30, cost_usd_micros: 1000, 'user.email': 'SYNTHETIC_PRIVATE', prompt: 'SYNTHETIC_PRIVATE' }),
             log('tool_decision', { tool_name: 'Read', decision: 'accept' })].map(record => ({ ...record, eventName: 'claude_code.' + record.attributes.find(attr => attr.key === 'event.name').value.stringValue }));
         const claudeBody = JSON.stringify(envelope(logs));
-        const submitClaude = credential => fetch('http://127.0.0.1:' + claudePort + '/v1/logs', { method: 'POST', headers: { authorization: 'Bearer ' + credential, 'content-type': 'application/json' }, body: claudeBody });
+        const submitClaude = credential => fetch('http://127.0.0.1:' + claudePort + '/v1/logs', { method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + credential, 'content-type': 'application/json' }, body: claudeBody });
         assert.equal((await submitClaude(token)).status, 401); assert.equal((await submitClaude(claudeToken)).status, 200);
         await showDashboard(); await dashboard.locator('#source').selectOption('claude');
         await dashboard.locator('#calls').filter({ hasText: /^1$/ }).waitFor({ state: 'visible' });

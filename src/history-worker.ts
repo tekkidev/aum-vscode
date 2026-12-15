@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Vadim Bakhrenkov
 // SPDX-License-Identifier: MIT
 import { parentPort, workerData } from 'node:worker_threads';
-import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import initSqlJs, { Database, SqlJs } from 'sql.js';
 import { safeSnapshot, HistorySnapshot } from './history-data';
+import { openRegularFile } from './regular-file';
 
 const MAX_FILE = 32 * 1024 * 1024;
 let engine: SqlJs; let db: Database | undefined; let directory: string | undefined;
@@ -14,9 +14,8 @@ let lockText: string | undefined; let days = 1; let limit = 5000;
 async function privateRead(path: string, max: number): Promise<Uint8Array | undefined> {
     let handle;
     try {
-        if ((await lstat(path)).isSymbolicLink()) throw new Error('unsafe');
-        handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-        const stat = await handle.stat(); if (!stat.isFile() || stat.size > max) throw new Error('unsafe');
+        const opened = await openRegularFile(path); handle = opened.file;
+        if (opened.stat.size > max) throw new Error('unsafe');
         const bytes = Buffer.alloc(max + 1); let size = 0;
         while (size < bytes.length) { const result = await handle.read(bytes, size, bytes.length - size, size); if (!result.bytesRead) break; size += result.bytesRead; }
         if (size > max) throw new Error('unsafe'); return bytes.subarray(0, size);

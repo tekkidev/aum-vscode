@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Vadim Bakhrenkov
 // SPDX-License-Identifier: MIT
-import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
+import { openRegularFile } from './regular-file';
 
 const MAX_FILE = 16 * 1024 * 1024;
 const MAX_LINE = 64 * 1024;
@@ -37,10 +36,8 @@ export class AssistantReader {
     private async poll(initial = false): Promise<void> {
         let file;
         try {
-            const state = await lstat(this.path);
-            if (state.isSymbolicLink() || !state.isFile()) throw new Error('Not a regular file');
-            file = await open(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-            const stat = await file.stat(); if (!stat.isFile() || stat.dev !== state.dev || stat.ino !== state.ino) throw new Error('Source changed while opening');
+            const opened = await openRegularFile(this.path); file = opened.file;
+            const stat = opened.stat;
             if (stat.size > MAX_FILE) {
                 this.active = false; this.failed('The assistant export reached the 16 MiB read limit. Apply assistant setup to create a fresh export, then reload the window.'); return;
             }
