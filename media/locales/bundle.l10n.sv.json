@@ -367,5 +367,11 @@
   "Share of output": "Andel av utdata",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "Staplarna visar medianvaraktigheten. Markörerna visar P95: 95 % av de uppmätta värdena ligger på eller under den nivån.",
   "The share uses only responses reporting both reasoning and output counts.": "Andelen använder bara svar som rapporterar både resonemangs- och utdatatoken.",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Leverantörsrapporterade uppskattningar i USD, inte abonnemangsavgifter. Saknade kostnader förblir okända."
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Leverantörsrapporterade uppskattningar i USD, inte abonnemangsavgifter. Saknade kostnader förblir okända.",
+  "Copy path": "Kopiera sökväg",
+  "Could not copy the path.": "Det gick inte att kopiera sökvägen.",
+  "Could not show the target in your file manager.": "Det gick inte att visa målet i filhanteraren.",
+  "{0} (click to copy)": "{0} (klicka för att kopiera)",
+  "Copied": "Kopierat",
+  "Last seen": "Senast sedd"
 }

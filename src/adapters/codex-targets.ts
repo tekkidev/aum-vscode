@@ -7,7 +7,7 @@ import { ActivityEvent, Identity, label, object } from '../model';
 export interface ObservationOptions { fileNames?: boolean; domains?: boolean; relativeNamesOnly?: boolean; }
 export const sensitivePath = (value: string): boolean => /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.ssh|\.aws|\.kube|\.git|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|credentials(?:\.[^\\/]*)?|[^\\/]*\.(?:pem|key|p12))(?=[\\/]|$)/i.test(value);
 
-/** Validated display metadata only. Never use these paths for filesystem access. */
+/** Validate retained path metadata without accessing the filesystem. */
 export function targetPath(value: unknown): string | undefined {
     if (typeof value !== 'string' || !value.length || value.length > 512 || /[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/.test(value) ||
         value.includes('\\') || (value.includes(':') && !/^[a-z]:\//i.test(value)) || /^\/\/[?.]\//.test(value)) { return; }

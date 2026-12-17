@@ -11,7 +11,7 @@ const { runInNewContext } = require('node:vm');
 const { setImmediate: tick } = require('node:timers/promises');
 
 function fixture(overrides = {}) {
-    const commands = new Map(); const executed = []; const states = []; const notices = []; const dialogs = []; const receivers = [];
+    const commands = new Map(); const executed = []; const copied = []; const states = []; const notices = []; const dialogs = []; const receivers = [];
     const secret = 'a'.repeat(64); const vault = overrides.vault || new Map([['agent-usage-meter.receiver.token', secret]]);
     const files = new Map(overrides.exportExisting ? [[overrides.exportPath, 'old export']] : []); const workspaceState = overrides.workspaceState || new Map(); const readers = []; let stored = 0; let receive; let response = overrides.response; const settings = new Map(Object.entries(overrides.preferences || {}));
     let postError; let cleanupError = overrides.cleanupError;
@@ -41,6 +41,7 @@ function fixture(overrides = {}) {
         async restore() {}
     }
     const vscode = {
+        env: { language: 'en', clipboard: { writeText: async value => { if (overrides.clipboardError) throw overrides.clipboardError; copied.push(value); } } },
         Uri: { joinPath: (uri, ...parts) => ({ fsPath: join(uri.fsPath, ...parts) }), file: fsPath => ({ fsPath }) },
         ConfigurationTarget: { Global: 1 }, ViewColumn: { One: 1 }, StatusBarAlignment: { Right: 2 },
         workspace: { isTrusted: overrides.trusted !== false, textDocuments: [], onDidChangeConfiguration: () => ({ dispose() {} }), getConfiguration: () => { const snapshot = new Map(settings); return ({ inspect: key => ({ globalValue: snapshot.get(key) }), update: async (key, value) => { if (overrides.settingsError) throw failure('EPERM'); if (value === undefined) settings.delete(key); else settings.set(key, value); }, get: (key, fallback) => snapshot.has(key) ? snapshot.get(key) : key === 'port' ? 4819 : key === 'latencyWarningMs' && overrides.latencyWarningMs !== undefined ? overrides.latencyWarningMs : fallback }); } },
@@ -85,7 +86,7 @@ function fixture(overrides = {}) {
             delete: async key => { vault.delete(key); },
         },
     });
-    return { settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, act: async (action, options) => {
+    return { settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
         receive({ type: 'action', action, options });
         const deadline = Date.now() + 3000;
         do { await tick(); if (!states.at(-1)?.busy) return; } while (Date.now() < deadline);
@@ -845,4 +846,62 @@ test('shutdown attempts every provider even when one cleanup fails', async () =>
         assert.ok(app.readers.every(reader => !reader.running));
         assert.match(app.last().error, /Access was denied/);
     } finally { await app.close(); }
+});
+
+
+test('path actions resolve retained IDs, preserve drafts and reject supplied paths or removed records', async () => {
+    const app = fixture();
+    try {
+        await app.run('start');
+        const event = { id: 'b'.repeat(24), adapter: 'codex', kind: 'file', timestamp: Date.now(), outcome: 'unknown', filePath: '/synthetic/project/src/file #1.ts', targetType: 'file', fileCategory: 'other' };
+        app.receivers[0].store.add([event]); await app.run('settings'); app.draft('settings', true);
+        for (const action of ['target-copy', 'target-reveal']) {
+            await app.act(action, { id: 'missing', path: '/synthetic/injected' });
+            await app.act(action, { path: event.filePath });
+        }
+        assert.equal(app.copied.length, 0); assert.equal(app.executed.length, 0);
+        await app.act('target-copy', { id: event.id, path: '/synthetic/injected' });
+        assert.deepEqual(app.copied, [event.filePath]); assert.equal(app.last().copiedTarget.id, event.id);
+        assert.ok(app.last().copiedTarget.expiresAt > Date.now());
+        assert.equal(app.last().settingsOpen, true); assert.equal(app.last().draftRevision, 0);
+        assert.equal(app.last().events[0].pathDetails.folder, '/synthetic/project/src');
+        await app.act('target-reveal', { id: event.id, path: '/synthetic/injected' });
+        assert.equal(app.executed.length, process.platform === 'win32' ? 0 : 1);
+        if (app.executed.length) { assert.equal(app.executed[0][0], 'revealFileInOS'); assert.equal(app.executed[0][1].fsPath, event.filePath); }
+        assert.ok(!app.dialogs.some(dialog => dialog.text === 'Discard unsaved changes?'));
+        app.receivers[0].store.redactTargets({});
+        await app.act('target-copy', { id: event.id }); await app.act('target-reveal', { id: event.id });
+        assert.equal(app.copied.length, 1); assert.equal(app.last().busy, false);
+        app.receivers[0].store.clear();
+        await app.act('target-copy', { id: event.id }); assert.equal(app.copied.length, 1);
+    } finally { await app.close(); }
+});
+test('path action failures are sanitized and cannot start collection in an untrusted workspace', async () => {
+    for (const action of ['target-copy', 'target-reveal']) {
+        const app = fixture({ clipboardError: failure('EACCES'), revealError: failure('ENOENT') });
+        try {
+            await app.run('start'); const event = { id: 'c'.repeat(24), adapter: 'codex', kind: 'file', timestamp: Date.now(), outcome: 'unknown', filePath: process.platform === 'win32' ? 'C:/synthetic/private.env' : '/synthetic/private.env' };
+            app.receivers[0].store.add([event]); await app.act(action, { id: event.id });
+            assert.equal(app.last().copiedTarget, undefined);
+            assert.match(app.last().error, /Could not/); assert.ok(!app.last().error.includes('private.env')); assert.equal(app.last().busy, false);
+        } finally { await app.close(); }
+        const untrusted = fixture({ trusted: false });
+        try { await untrusted.run('open'); await untrusted.act(action, { id: 'c'.repeat(24) }); assert.equal(untrusted.receivers.length, 0); assert.equal(untrusted.executed.length, 0); assert.equal(untrusted.copied.length, 0); }
+        finally { await untrusted.close(); }
+    }
+});
+
+
+test('collection resumes after unrelated Codex changes while telemetry conflicts still block it', async () => {
+    for (const collectionConflict of [false, true]) {
+        const coding = { async observationOptions() { return {}; }, async status() { return { managed: true, conflict: true, collectionConflict, hook: 'disabled' }; } };
+        const workspaceState = new Map([['agent-usage-meter.collection.providers', ['codex']]]);
+        const app = fixture({ workspaceState, coding });
+        try {
+            await app.run('start');
+            assert.equal(app.last().receiverRunning, !collectionConflict);
+            if (collectionConflict) assert.match(app.last().error, /Resolve external configuration/);
+            else assert.equal(app.last().error, undefined);
+        } finally { await app.close(); }
+    }
 });

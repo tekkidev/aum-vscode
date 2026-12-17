@@ -41,7 +41,7 @@
         const start = Number(state.activeSince) || localStarted;
         const seconds = state.running && start ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
         const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60;
-        set('status', state.demo ? 'SYNTHETIC DEMO' : state.running ? t('Active {0}', h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')) : 'Inactive');
+        set('active-time', state.demo ? 'SYNTHETIC DEMO' : state.running ? t('Active {0}', h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')) : 'Inactive');
     }
     const notificationAnimations = new Map(); const dismissedNotifications = new Map();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -123,13 +123,66 @@
         for (const value of values) { const td = document.createElement('td'); td.textContent = value; tr.append(td); }
         return tr;
     }
+    function pathCell(cell, event, actions = false) {
+        const container = document.createElement('span'); container.className = 'target-path';
+        const label = document.createElement(actions ? 'button' : 'span'); label.className = 'path-label';
+        label.textContent = event.filePath; label.dataset.path = event.filePath;
+        label.title = actions ? t('{0} (click to copy)', event.filePath) : event.filePath;
+        label.tabIndex = 0;
+        label.setAttribute('aria-label', actions ? t('Copy path') + ': ' + event.filePath : event.filePath);
+        if (actions) {
+            label.type = 'button'; label.dataset.targetAction = 'target-copy';
+            label.dataset.eventId = event.id; label.disabled = !!state.busy;
+        }
+        container.append(label);
+        cell.replaceChildren(container);
+    }
+    const pathMeasure = document.createElement('canvas').getContext('2d');
+    function fitPaths() {
+        for (const label of document.querySelectorAll('.path-label')) {
+            const full = label.dataset.path; label.textContent = full;
+            const width = label.clientWidth;
+            if (!width || label.scrollWidth <= width + 1) continue;
+            pathMeasure.font = getComputedStyle(label).font;
+            if (pathMeasure.measureText(full).width <= width) { label.textContent = full; continue; }
+            const characters = Array.from(full);
+            const shortened = count => {
+                const head = Math.ceil(count * .4); const tail = count - head;
+                return characters.slice(0, head).join('') + '...' + (tail ? characters.slice(-tail).join('') : '');
+            };
+            let low = 0; let high = characters.length;
+            while (low < high) {
+                const middle = Math.ceil((low + high) / 2);
+                if (pathMeasure.measureText(shortened(middle)).width <= width) low = middle; else high = middle - 1;
+            }
+            label.textContent = shortened(low);
+        }
+    }
     function render() {
+        hidePathTooltip();
         localizeStatic();
         const resetDraft = draftRevision !== state.draftRevision; draftRevision = state.draftRevision;
         byId('about-panel').hidden = !state.aboutOpen;
         byId('dashboard-content').hidden = !!(state.aboutOpen || state.settingsOpen || state.setupTab);
         if (state.running) localStarted ??= Date.now(); else localStarted = undefined;
         updateActiveTimer();
+        const receivers = [];
+        for (const [provider, running, endpoint] of [['codex', state.receiverRunning, state.endpoint], ['claude', state.claudeRunning, state.claudeEndpoint]]) {
+            if (!running || typeof endpoint !== 'string') continue;
+            try {
+                const url = new URL(endpoint);
+                if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port) continue;
+                receivers.push({ provider, address: url.host });
+            } catch { /* Only running loopback receivers have an address to display. */ }
+        }
+        byId('footer-receivers').replaceChildren(...receivers.map(receiver => {
+            const label = document.createElement('span'); label.textContent = '· ' + receiver.address; return label;
+        }));
+        byId('footer-receivers').hidden = receivers.length === 0;
+        byId('live-receiver-addresses').replaceChildren(...receivers.map(receiver => {
+            const label = document.createElement('span'); label.textContent = (receivers.length > 1 ? providerName(receiver.provider) + ' ' : '') + receiver.address; return label;
+        }));
+        byId('live-receivers').hidden = receivers.length === 0;
         const collectionState = t(state.running ? 'Local monitoring active' : 'Local monitoring inactive');
         set('collection-state', collectionState);
         byId('status').hidden = !state.running;
@@ -301,15 +354,13 @@
             statuses.set(key, (statuses.get(key) || 0) + 1);
         }
         byId('api-statuses').replaceChildren(...[...statuses].sort((a, b) => a[0].localeCompare(b[0])).map(([status, count]) => {
-            const item = document.createElement('li'); const label = document.createElement('span'); label.className = 'status-label'; label.textContent = t(status);
+            const item = row([t(status), format(count)]);
             if (status === 'Not reported') {
-                const help = byId('unreported-info-template').content.cloneNode(true);
-                const info = help.querySelector('.info');
-                info.querySelector('.info-body').textContent = t('No HTTP status code was supplied. The outcome is tracked separately.');
-                info.querySelector('button').setAttribute('aria-label', t('HTTP responses'));
-                bindInfo(info); item.append(help);
+                const cell = item.cells[0]; cell.tabIndex = 0;
+                cell.title = t('No HTTP status code was supplied. The outcome is tracked separately.');
+                cell.setAttribute('aria-label', cell.textContent + '. ' + cell.title);
             }
-            const number = document.createElement('strong'); number.textContent = format(count); item.append(label, number); return item;
+            return item;
         }));
         set('api-detail', 'No reported request attempts'); byId('api-detail').hidden = requests.length > 0;
         const approvals = new Map();
@@ -327,26 +378,43 @@
         const targets = new Map();
         for (const event of files) {
             const target = event.filePath || (event.fileCategory === 'sensitive-pattern' ? '(sensitive target)' : '(name not collected)');
-            const parent = event.filePath?.includes('/') ? event.filePath.slice(0, event.filePath.lastIndexOf('/')) || '/' : '.';
-            const folder = event.filePath ? event.targetType === 'directory' ? event.filePath : /^[a-z]:$/i.test(parent) ? parent + '/' : parent : '—';
+            const folder = event.pathDetails?.folder || '—';
             const type = event.targetType === 'directory' ? 'directory' : event.fileType || 'file';
             const operation = event.operation || 'unknown'; const key = JSON.stringify([target, folder, type, operation]);
-            const group = targets.get(key) || { target, folder, type, operation, count: 0, warning: false };
+            const group = targets.get(key) || { target, folder, type, operation, event, count: 0, warning: false };
             group.count++; group.warning ||= event.fileCategory === 'sensitive-pattern'; targets.set(key, group);
         }
         byId('targets').replaceChildren(...[...targets.values()].sort((a, b) => b.count - a.count).slice(0, 100)
             .map(g => {
-                const tr = row([g.target, g.folder, t(g.type), t(g.operation), format(g.count)]);
+                const tr = row([g.target, '—', t(g.type), t(g.operation), format(g.count)]);
+                if (g.event.filePath) {
+                    pathCell(tr.cells[0], g.event, true);
+                    const folder = byId('target-reveal-template').content.firstElementChild.cloneNode(true);
+                    folder.title = g.folder; folder.setAttribute('aria-label', t('Show in folder') + ': ' + g.folder);
+                    folder.dataset.eventId = g.event.id; folder.disabled = !!state.busy || !g.event.pathDetails?.local;
+                    tr.cells[1].replaceChildren(folder);
+                }
                 if (g.warning) {
                     tr.className = 'observation-row caution';
                     const badge = document.createElement('span'); badge.className = 'event-status caution'; badge.textContent = t('sensitive-pattern');
-                    tr.cells[0].append(document.createTextNode(' '), badge);
+                    (tr.cells[0].querySelector('.target-path') || tr.cells[0]).append(badge);
                 }
                 return tr;
             }));
         const domains = new Map();
-        for (const event of events) { if (event.kind === 'web' && event.domain) domains.set(event.domain, (domains.get(event.domain) || 0) + 1); }
-        byId('domains').replaceChildren(...[...domains].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([domain, total]) => row([domain, format(total)])));
+        for (const event of events) {
+            if (event.kind !== 'web' || !event.domain) continue;
+            const key = JSON.stringify([event.adapter, event.session || '', event.domain]);
+            const group = domains.get(key) || { domain: event.domain, session: event.session, adapter: event.adapter, count: 0, last: event.timestamp };
+            group.count++; group.last = Math.max(group.last, event.timestamp); domains.set(key, group);
+        }
+        byId('domains').replaceChildren(...[...domains.values()].sort((a, b) => b.last - a.last || a.domain.localeCompare(b.domain) || (a.session || '').localeCompare(b.session || '')).slice(0, 100).map(group => {
+            const seen = new Date(group.last).toLocaleDateString(state.locale, { month: 'short', day: 'numeric' }) + ' ' + formatTime(group.last);
+            const item = row([group.domain, group.session?.slice(0, 12) || '—', seen, format(group.count)]);
+            item.cells[1].title = providerName(group.adapter) + ' · ' + (group.session || '—');
+            item.cells[2].title = new Date(group.last).toLocaleDateString(state.locale) + ' ' + formatTime(group.last);
+            return item;
+        }));
         const tones = new Map([['success', 'positive'], ['approved', 'approved'], ['error', 'negative'], ['denied', 'negative'], ['sensitive-pattern', 'caution'], ['other', 'category'], ['unknown', 'neutral']]);
         byId('recent').replaceChildren(...events.filter(event => event.kind !== 'compaction' || event.compactionCount > 0).slice(-100).reverse().map(event => {
             const status = event.fileCategory || event.decision || (event.kind === 'api' ? requestOutcome(event) : event.outcome) || 'unknown';
@@ -357,9 +425,11 @@
             ]);
             const tone = tones.get(status) || 'neutral'; tr.className = 'observation-row ' + tone;
             const badge = document.createElement('span'); badge.className = 'event-status ' + tone; badge.textContent = t(status);
-            tr.cells[4].replaceChildren(badge); return tr;
+            tr.cells[4].replaceChildren(badge);
+            if (event.filePath) pathCell(tr.cells[5], event);
+            return tr;
         }));
-        renderChart(events);
+        renderChart(events); fitPaths(); updateCopyFeedback();
     }
     const percentage = value => value === undefined ? '—' : format(value) + '%';
     const money = value => value === undefined ? '—' : new Intl.NumberFormat(state.locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value / 1e6);
@@ -825,17 +895,56 @@
     setInterval(() => { updateNotice(); if (!document.hidden) updateActiveTimer(); }, 1000);
     setInterval(() => { if (!document.hidden) { renderChart(); renderSparks(chartEvents); } }, 60000);
     document.addEventListener('visibilitychange', () => { updateNotice(); if (!document.hidden) renderChart(); });
+    new ResizeObserver(fitPaths).observe(byId('dashboard-content'));
+    document.addEventListener('click', event => {
+        const button = event.target.closest('button[data-target-action]');
+        if (!button || button.disabled || state.busy) return;
+        vscode.postMessage({ type: 'action', action: button.dataset.targetAction, options: { id: button.dataset.eventId } });
+    });
     new ResizeObserver(() => renderChart()).observe(byId('chart'));
     new ResizeObserver(() => renderInputTrend()).observe(byId('input-trend'));
     new ResizeObserver(() => renderCacheTrend()).observe(byId('cache-trend'));
+    let copyFeedbackTimer;
+    let copyFeedbackTarget;
+    function hidePathTooltip() {
+        clearTimeout(copyFeedbackTimer);
+        byId('path-tooltip').hidden = true;
+        if (copyFeedbackTarget?.isConnected) copyFeedbackTarget.title = t('{0} (click to copy)', copyFeedbackTarget.dataset.path);
+        copyFeedbackTarget = undefined;
+    }
+    function updateCopyFeedback() {
+        const copied = state.copiedTarget;
+        const remaining = Math.min(1400, copied?.expiresAt - Date.now());
+        if (!copied || !Number.isFinite(remaining) || remaining <= 0) return;
+        const target = [...document.querySelectorAll('#targets button.path-label')].find(button => button.dataset.eventId === copied.id);
+        if (!target || !target.getClientRects().length) return;
+        const anchor = target.getBoundingClientRect();
+        if (anchor.bottom < 0 || anchor.top > innerHeight || anchor.right < 0 || anchor.left > innerWidth) return;
+        copyFeedbackTarget = target; target.title = t('Copied');
+        const tooltip = byId('path-tooltip'); tooltip.textContent = t('Copied'); tooltip.hidden = false;
+        const box = tooltip.getBoundingClientRect();
+        tooltip.style.left = Math.max(12, Math.min(anchor.left, innerWidth - box.width - 12)) + 'px';
+        tooltip.style.top = Math.max(12, anchor.top >= box.height + 20 ? anchor.top - box.height - 8 : Math.min(anchor.bottom + 8, innerHeight - box.height - 12)) + 'px';
+        copyFeedbackTimer = setTimeout(hidePathTooltip, remaining);
+    }
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') hidePathTooltip(); });
+    document.addEventListener('scroll', hidePathTooltip, true);
+    window.addEventListener('resize', hidePathTooltip);
     function bindInfo(info) {
-        const button = info.querySelector('button'); const body = info.querySelector('.info-body'); let pinned = false;
+        const button = info.querySelector('button'); const body = info.querySelector('.info-body'); let pinned = false; let closeTimer;
         const show = open => {
+            clearTimeout(closeTimer);
             body.hidden = !open; button.setAttribute('aria-expanded', String(open));
             if (open) { info.classList.remove('align-start'); if (body.getBoundingClientRect().left < 12) info.classList.add('align-start'); }
         };
         button.addEventListener('click', () => { pinned = !pinned; show(pinned); });
-        info.addEventListener('pointerenter', () => show(true)); info.addEventListener('pointerleave', () => { if (!pinned && !info.contains(document.activeElement)) show(false); });
+        info.addEventListener('pointerenter', () => show(true));
+        info.addEventListener('pointerleave', () => {
+            clearTimeout(closeTimer);
+            closeTimer = setTimeout(() => {
+                if (!pinned && !info.matches(':hover') && !info.contains(document.activeElement)) show(false);
+            }, 200);
+        });
         info.addEventListener('focusin', () => show(true));
         info.addEventListener('focusout', event => { if (!info.contains(event.relatedTarget)) { pinned = false; show(false); } });
         info.addEventListener('keydown', event => { if (event.key === 'Escape' && !body.hidden) { event.preventDefault(); event.stopPropagation(); pinned = false; button.focus(); show(false); } });

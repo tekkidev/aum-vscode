@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { chromium } = require('playwright-core');
 const { dashboardHtml } = require('../out/dashboard');
+const { targetPathDetails } = require('../out/target-path');
 const { demoEvents, screenshotEvents } = require('./demo.cjs');
 
 async function main() {
@@ -42,7 +43,7 @@ async function main() {
         const notify = value => page.evaluate(value => new Promise(resolve => {
             window.addEventListener('message', () => resolve(), { once: true });
             window.postMessage(value, location.origin);
-        }), value);
+        }), { ...value, events: value.events.map(event => event.filePath ? { ...event, pathDetails: targetPathDetails(event.filePath, event.targetType === 'directory') } : event) });
         await notify(notification); await page.locator('#notice').waitFor({ state: 'visible' });
         await notify({ ...notification, notice: 'History exported.', noticeExportName: 'export <example> & #1.json' });
         assert.equal(await page.locator('#notice-export-name').innerText(), 'export <example> & #1.json');
@@ -505,7 +506,7 @@ async function main() {
             assert.equal(await page.locator('#activity-output-max').innerText(), 'Max: 70');
             assert.equal(await page.locator('#api-total').innerText(), '3'); assert.equal(await page.locator('#api-errors').innerText(), '1'); assert.equal(await page.locator('#api-unknown').innerText(), '1');
             assert.equal(await page.locator('#approval-approved').innerText(), '2'); assert.equal(await page.locator('#approval-denied').innerText(), '1');
-            assert.equal(await page.locator('#api-statuses li').count(), 3);
+            assert.equal(await page.locator('#api-statuses tr').count(), 3);
             const heights = await page.locator('.filters input,.filters select').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
             assert.ok(heights.every(height => height === heights[0]));
             assert.match(await page.locator('.robot-shell').getAttribute('fill'), /meter-shell/); assert.match(await page.locator('.robot-visor').getAttribute('fill'), /meter-visor/);
@@ -810,7 +811,7 @@ async function main() {
                 await page.waitForFunction(text => document.getElementById('settings-title').textContent === text, messages.Settings);
                 assert.equal(await page.locator('html').getAttribute('lang'), locale);
                 assert.equal(await page.locator('#receiver-label').innerText(), messages['Start collection']);
-                assert.equal(await page.locator('footer > span:last-child').innerText(), messages['Local monitoring']);
+                assert.equal(await page.locator('#footer-monitoring').innerText(), messages['Local monitoring']);
                 assert.equal(await page.locator('#usage-diagnostics h2').innerText(), messages['Usage diagnostics']);
                 assert.equal(await page.locator('#cache-trend-heading').innerText(), messages['Cache read over time']);
                 assert.equal(await page.locator('#response-diagnostics h2').innerText(), messages['Response details']);
@@ -844,13 +845,13 @@ async function main() {
             await page.screenshot({ path: join(tmpdir(), 'aum-followups-settings.png'), fullPage: true });
             assert.equal(await page.locator('#setting-maxEvents').inputValue(), '2000', 'Incoming busy updates preserve the settings draft.');
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', preferences: prefs, running: true, receiverRunning: true, activeSince: Date.now() - 3661000, settingsOpen: false }, location.origin), prefs);
-            await page.waitForFunction(() => /^Active 1:01:0[1-9]$/.test(document.getElementById('status').textContent));
+            await page.waitForFunction(() => /^Active 1:01:0[1-9]$/.test(document.getElementById('active-time').textContent));
             await page.locator('#live').focus();
             await page.locator('#live-details').waitFor({ state: 'visible' });
             assert.equal(await page.locator('.collection-summary').count(), 0);
             assert.match(await page.locator('#live-details').innerText(), /Local monitoring active/);
-            const initial = await page.locator('#status').innerText();
-            await page.waitForFunction(initial => document.getElementById('status').textContent !== initial, initial, { timeout: 3000 });
+            const initial = await page.locator('#active-time').innerText();
+            await page.waitForFunction(initial => document.getElementById('active-time').textContent !== initial, initial, { timeout: 3000 });
             assert.equal(await page.locator('#status').getAttribute('role'), 'timer');
         }
         await page.locator('#source').selectOption('all'); await page.locator('#query').fill(''); await page.locator('#session').selectOption('');
@@ -880,23 +881,36 @@ async function main() {
         await page.waitForFunction(() => document.getElementById('api-total').textContent === '1');
         assert.equal(await page.locator('#api-errors').innerText(), '0');
         assert.equal(await page.locator('#api-unknown').innerText(), '0');
-        assert.equal(await page.locator('#api-statuses li > .status-label').innerText(), require('../media/locales/bundle.l10n.fr.json')['Not reported']);
-        assert.equal(await page.locator('#api-statuses li strong').innerText(), '1');
-        const chip = await page.locator('#api-statuses li').evaluate(node => ({ height: node.getBoundingClientRect().height, border: getComputedStyle(node).borderTopWidth }));
-        assert.ok(chip.height <= 28, 'HTTP response counts stay compact.'); assert.equal(chip.border, '0px');
-        const missingStatusInfo = page.locator('#api-statuses .info-toggle');
-        assert.equal(await page.locator('#api-statuses li').evaluate(node => node.firstElementChild.classList.contains('info')), true);
-        await missingStatusInfo.focus();
-        assert.equal(await page.locator('#http-unreported-help').isVisible(), true);
-        assert.equal(await page.locator('#http-unreported-help').innerText(), require('../media/locales/bundle.l10n.fr.json')['No HTTP status code was supplied. The outcome is tracked separately.']);
-        await missingStatusInfo.press('Escape');
-        assert.equal(await page.locator('#http-unreported-help').isVisible(), false);
+        assert.equal(await page.locator('#api-statuses tr td').first().innerText(), require('../media/locales/bundle.l10n.fr.json')['Not reported']);
+        assert.equal(await page.locator('#api-statuses tr td').last().innerText(), '1');
+        const missingStatus = page.locator('#api-statuses tr td').first();
+        assert.equal(await missingStatus.getAttribute('title'), require('../media/locales/bundle.l10n.fr.json')['No HTTP status code was supplied. The outcome is tracked separately.']);
+        await missingStatus.focus(); assert.ok((await missingStatus.getAttribute('aria-label')).includes(await missingStatus.getAttribute('title')));
         await notify({ type: 'state', events: [{ id: 'api-replaced', adapter: 'claude', kind: 'api', timestamp: Date.now(), outcome: 'success' }] });
-        await page.locator('#api-statuses .info-toggle').click();
-        assert.equal(await page.locator('#http-unreported-help').isVisible(), true);
         await page.locator('[aria-controls=targets-help]').focus();
         await page.locator('[aria-controls=targets-help]').press('Escape');
         const beforeTargetLinks = await page.evaluate(() => window.latestSyntheticState);
+        for (const help of ['targets-help', 'domains-help', 'chart-help']) {
+            await page.locator('#query').focus();
+            const toggle = page.locator('[aria-controls=' + help + ']');
+            await toggle.hover();
+            const trigger = await toggle.boundingBox();
+            const popup = page.locator('#' + help);
+            const content = await popup.boundingBox();
+            await page.mouse.move(trigger.x + trigger.width / 2, trigger.y + trigger.height + 3, { steps: 5 });
+            await page.clock.fastForward(250);
+            assert.equal(await popup.isVisible(), true, 'A popup remains open while the pointer pauses in its gap.');
+            await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2, { steps: 10 });
+            await page.clock.fastForward(250);
+            assert.equal(await popup.isVisible(), true, 'Hovering the popup cancels delayed closure.');
+            const link = popup.locator('[data-target-focus]');
+            if (await link.count()) {
+                await link.click();
+                assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'setup-tab', options: { provider: 'codex' } });
+            }
+            await toggle.press('Escape'); await page.locator('#query').focus(); await page.mouse.move(0, 0);
+            await page.clock.fastForward(250); assert.equal(await popup.isVisible(), false);
+        }
         for (const [help, field, enabled] of [['targets-help', 'file-names', true], ['domains-help', 'domain-names', true], ['targets-help', 'file-names', false]]) {
             await notify({ type: 'state', events: [], locale: 'en', messages: {}, preferences: { ...require('../out/preferences').defaults, theme: field === 'domain-names' ? 'light' : 'dark' } });
             await page.locator('#query').focus();
@@ -926,36 +940,158 @@ async function main() {
         await notify(scene); await page.locator('#dashboard-content').waitFor({ state: 'visible' });
         await page.locator('#query').fill(''); await page.locator('#source').selectOption('all');
         await notify({ ...scene, events: [{ id: 'synthetic-sibling-target', adapter: 'codex', kind: 'file', tool: 'apply_patch', timestamp: screenshotNow, outcome: 'unknown', fileCategory: 'other', fileType: 'source', operation: 'write', filePath: '/synthetic/other-project/src/example.ts' }] });
-        assert.deepEqual(await page.locator('#targets tr').first().locator('td').allTextContents(), ['/synthetic/other-project/src/example.ts', '/synthetic/other-project/src', 'source', 'write', '1']);
-        assert.ok((await page.locator('#recent').innerText()).includes('/synthetic/other-project/src/example.ts'));
+        assert.equal(await page.locator('#targets .path-label').first().getAttribute('data-path'), '/synthetic/other-project/src/example.ts');
+        assert.equal(await page.locator('#targets [data-target-action=target-reveal]').first().getAttribute('title'), '/synthetic/other-project/src');
+        assert.equal(await page.locator('#recent .path-label').first().getAttribute('title'), '/synthetic/other-project/src/example.ts');
         await page.locator('#query').fill('other-project'); assert.equal(await page.locator('#targets tr').count(), 1);
         await page.locator('#query').fill('unmatched-project'); assert.ok(!(await page.locator('#targets').innerText()).includes('example.ts'));
         await page.locator('#query').fill('');
+        const domainEvents = [
+            ['web-a-1', 'session-a-123456789', 'codex', 'docs.example.test', 1000],
+            ['web-b', 'session-b-123456789', 'codex', 'docs.example.test', 3000],
+            ['web-a-2', 'session-a-123456789', 'codex', 'docs.example.test', 2000],
+            ['web-missing', undefined, 'codex', 'docs.example.test', 4000],
+            ['web-peer', 'session-a-123456789', 'claude', 'docs.example.test', 5000],
+        ].map(([id, session, adapter, domain, offset]) => ({ id, session, adapter, domain, timestamp: screenshotNow + offset, kind: 'web', outcome: 'unknown' }));
+        for (const theme of ['dark', 'light']) {
+            await page.setViewportSize({ width: 1500, height: 1140 });
+            await notify({ ...scene, preferences: { ...scene.preferences, theme, timeFormat: '24h' }, events: domainEvents });
+            const rows = await page.locator('#domains tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => ({ text: cell.textContent, title: cell.title }))));
+            assert.equal(rows.length, 4, 'Domains are separated by provider and session, including absent sessions.');
+            assert.equal(rows[0][1].title, 'Claude Code · session-a-123456789');
+            assert.equal(rows[1][1].text, '—');
+            assert.equal(rows[2][1].text, 'session-b-12');
+            assert.equal(rows[3][3].text, '2', 'Nonconsecutive observations from one session are counted together.');
+            assert.ok(rows[3][2].title.includes(new Date(screenshotNow + 2000).toLocaleTimeString('en', { hourCycle: 'h23' })));
+            await page.locator('#domains').scrollIntoViewIfNeeded();
+            await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-domains-' + theme + '.png') });
+            await page.locator('#source').selectOption('codex');
+            assert.equal(await page.locator('#domains tr').count(), 3);
+            await page.locator('#session').selectOption(JSON.stringify(['codex', 'session-a-123456789']));
+            assert.equal(await page.locator('#domains tr').count(), 1);
+            assert.equal(await page.locator('#domains tr td').last().innerText(), '2');
+            await page.locator('#session').selectOption(''); await page.locator('#source').selectOption('all');
+        }
+        await notify(scene);
         const targetCases = [
             ['/synthetic/home/.ssh/id_ed25519', '/synthetic/home/.ssh', true],
             ['/synthetic/project/src/example.ts', '/synthetic/project/src', false],
             ['/synthetic/other/src/example.ts', '/synthetic/other/src', false],
             ['D:/other/src/example.ts', 'D:/other/src', false],
             ['/example.ts', '/', false], ['C:/example.ts', 'C:/', false],
+            ['//server/share/Project/file #1.ts', '//server/share/Project', false],
+            ['/synthetic/' + 'long-project-name/'.repeat(12) + 'file.ts', '/synthetic/' + 'long-project-name/'.repeat(11) + 'long-project-name', false],
         ];
         const pathEvents = targetCases.map(([filePath, , sensitive], i) => ({ id: 'synthetic-path-' + i, adapter: 'codex', kind: 'file', tool: 'read_file', timestamp: screenshotNow, outcome: 'unknown', filePath, fileCategory: sensitive ? 'sensitive-pattern' : 'other', operation: 'read', targetType: 'file' }));
         for (const theme of ['dark', 'light']) for (const width of [1500, 390, 320]) {
             await page.setViewportSize({ width, height: 1140 });
             await notify({ ...scene, preferences: { ...scene.preferences, theme }, events: pathEvents });
             assert.equal(await page.locator('#targets tr').count(), targetCases.length, 'Targets with matching basenames stay distinct across roots.');
-            const rows = await page.locator('#targets tr').evaluateAll(rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
-            targetCases.forEach(([path, folder], i) => { assert.ok(rows[i][0].startsWith(path)); assert.equal(rows[i][1], folder); });
+            const rows = await page.locator('#targets tr').evaluateAll(rows => rows.map(row => ({ path: row.querySelector('.path-label').dataset.path, folder: row.querySelector('[data-target-action=target-reveal]').title })));
+            targetCases.forEach(([path, folder], i) => { assert.equal(rows[i].path, path); assert.equal(rows[i].folder, folder); });
+            assert.ok((await page.locator('#targets .path-label').last().innerText()).includes('...'), 'Long paths shorten in the middle.');
+            assert.ok((await page.locator('#targets .path-label').last().innerText()).endsWith('file.ts'));
+            const copy = page.locator('#targets button.path-label').last();
+            assert.equal(await copy.getAttribute('title'), pathEvents.at(-1).filePath + ' (click to copy)');
+            await copy.hover();
+            assert.equal(await page.locator('#path-tooltip').isHidden(), true, 'The hover hint uses the original native tooltip.');
+            assert.equal(await copy.evaluate(node => getComputedStyle(node).cursor), 'default');
+            assert.equal(await copy.evaluate(node => getComputedStyle(node).textDecorationLine), 'none');
+            assert.equal(await page.locator('#targets .path-action[data-target-action=target-copy]').count(), 0);
+            assert.ok(!(await copy.innerText()).includes('…'));
+            await copy.click();
+            assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'target-copy', options: { id: pathEvents.at(-1).id } });
+            assert.equal(await page.locator('#path-tooltip').isHidden(), true, 'A click alone does not claim clipboard success.');
+            const confirmed = { ...scene, preferences: { ...scene.preferences, theme }, events: pathEvents, copiedTarget: { id: pathEvents.at(-1).id, expiresAt: Date.now() + 1400 } };
+            await notify(confirmed);
+            await page.locator('#path-tooltip').waitFor({ state: 'visible' });
+            assert.equal(await page.locator('#path-tooltip').innerText(), 'Copied');
+            assert.equal(await page.locator('#path-tooltip svg').count(), 0);
+            const tooltipBox = await page.locator('#path-tooltip').boundingBox();
+            assert.ok(tooltipBox.x >= 0 && tooltipBox.x + tooltipBox.width <= width, 'Copy confirmation stays within the viewport.');
+            if (width === 1500) await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-copied-' + theme + '.png') });
+            await page.locator('#path-tooltip').waitFor({ state: 'hidden' });
+            assert.equal(await copy.getAttribute('title'), pathEvents.at(-1).filePath + ' (click to copy)');
+            await copy.focus(); await copy.press('Enter');
+            assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'target-copy', options: { id: pathEvents.at(-1).id } });
+            const reveal = page.locator('#targets [data-target-action=target-reveal]').nth(1); await reveal.click();
+            assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'target-reveal', options: { id: pathEvents[1].id } });
+            assert.equal(await page.locator('#targets [data-target-action=target-reveal]').nth(3).isDisabled(), process.platform !== 'win32');
             assert.equal(await page.locator('#targets tr.caution .event-status').count(), 1);
-            assert.ok((await page.locator('#recent tr.caution').innerText()).includes('/synthetic/home/.ssh/id_ed25519'));
+            for (const column of [2, 3, 4]) {
+                assert.equal(await page.locator('.target-table th').nth(column - 1).evaluate(node => getComputedStyle(node).textAlign), 'center');
+                assert.equal(await page.locator('#targets tr').first().locator('td').nth(column - 1).evaluate(node => getComputedStyle(node).textAlign), 'center');
+            }
+            if (width === 1500) {
+                assert.equal(await page.locator('#targets .path-label').nth(1).innerText(), pathEvents[1].filePath, 'Short paths use the available space without truncation.');
+                await page.locator('[aria-controls=targets-help]').focus();
+                assert.ok(!(await page.locator('#targets-help').innerText()).includes('Click a target path to copy it.'));
+                await page.locator('[aria-controls=targets-help]').press('Escape');
+            }
+            assert.equal(await page.locator('#recent tr.caution .path-label').getAttribute('title'), '/synthetic/home/.ssh/id_ed25519');
             assert.equal(await page.locator('#warnings').innerText(), '1');
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Long paths stay inside scrollable tables.');
             if (width === 1500) await page.locator('article').filter({ has: page.locator('#targets') }).screenshot({ path: join(tmpdir(), 'aum-full-target-paths-' + theme + '.png') });
         }
         await page.setViewportSize({ width: 1200, height: 1140 });
+        for (const theme of ['dark', 'light']) {
+            await notify({ ...scene, preferences: { ...scene.preferences, theme } });
+            const panels = await page.locator('#request-panels > article').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width));
+            assert.ok(Math.abs(panels[0] - panels[1]) < 1, 'API requests and approvals have equal widths.');
+            const target = await page.locator('#target-panels > article').first().boundingBox();
+            const domain = await page.locator('#target-panels > article').last().boundingBox();
+            assert.equal(target.width, domain.width); assert.ok(domain.y > target.y + target.height);
+            assert.equal(await page.locator('#api-unknown + span').innerText(), 'Unknown');
+            const headers = await page.locator('#request-panels table thead').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+            assert.ok(Math.abs(headers[0] - headers[1]) < 1, 'The HTTP and approval table headers align.');
+            await page.locator('#request-panels').screenshot({ path: join(tmpdir(), 'agent-usage-meter-api-requests-' + theme + '.png') });
+        }
+        const listeners = { ...scene, endpoint: 'http://127.0.0.1:4821', claudeEndpoint: 'http://127.0.0.1:4931' };
+        await notify(listeners);
+        assert.deepEqual(await page.locator('#footer-receivers > span').allTextContents(), ['· 127.0.0.1:4821', '· 127.0.0.1:4931']);
+        for (const width of [320, 1200]) {
+            await page.setViewportSize({ width, height: 1140 });
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Receiver addresses wrap inside the footer.');
+        }
+        await page.locator('footer').screenshot({ path: join(tmpdir(), 'agent-usage-meter-footer.png') });
+        assert.deepEqual(await page.locator('#live-receiver-addresses > span').allTextContents(), ['Codex 127.0.0.1:4821', 'Claude Code 127.0.0.1:4931']);
+        for (const theme of ['dark', 'light']) {
+            await notify({ ...listeners, demo: false, activeSince: screenshotNow - 348000, preferences: { ...scene.preferences, theme } });
+            await page.mouse.move(0, 0); await page.locator('#live').hover();
+            await page.locator('#live-details').waitFor({ state: 'visible' });
+            assert.equal(await page.locator('#status > .icon').count(), 1);
+            assert.equal(await page.locator('#live-receivers > .icon').count(), 1);
+            assert.equal(await page.locator('#status').evaluate(node => getComputedStyle(node).fontFamily), await page.locator('#live-receivers').evaluate(node => getComputedStyle(node).fontFamily));
+            await page.locator('#live-details').screenshot({ path: join(tmpdir(), 'agent-usage-meter-live-' + theme + '.png') });
+            await page.locator('#live').press('Escape');
+        }
+        await page.locator('#source').selectOption('copilot');
+        assert.ok((await page.locator('#footer-receivers').innerText()).includes('4821'), 'Receiver addresses describe collection independently of the view filter.');
+        await page.locator('#source').selectOption('all');
+        await notify({ ...listeners, receiverRunning: false });
+        assert.equal(await page.locator('#footer-receivers').innerText(), '· 127.0.0.1:4931');
+        assert.equal(await page.locator('#live-receiver-addresses').innerText(), '127.0.0.1:4931');
+        await notify({ ...listeners, receiverRunning: false, claudeRunning: false });
+        assert.equal(await page.locator('#footer-receivers').isVisible(), false, 'A file exporter has no receiver port.');
+        assert.equal(await page.locator('#live-receivers').isVisible(), false);
+        await notify({ ...listeners, endpoint: 'http://127.0.0.1:4999', claudeRunning: false });
+        assert.equal(await page.locator('#footer-receivers').innerText(), '· 127.0.0.1:4999');
+        await notify({ ...listeners, endpoint: 'https://example.invalid/SYNTHETIC_PRIVATE', claudeEndpoint: 'not a URL' });
+        assert.equal(await page.locator('#footer-receivers').isVisible(), false);
+        assert.ok(!(await page.locator('footer').innerText()).includes('SYNTHETIC_PRIVATE'));
         const volume = Array.from({ length: 20000 }, (_, i) => ({ ...pathEvents[1], id: 'synthetic-volume-' + i, filePath: '/synthetic/' + 'a'.repeat(420) + '/' + i + '.ts' }));
         await notify({ ...scene, events: volume });
         assert.equal(await page.locator('#targets tr').count(), 100); assert.equal(await page.locator('#recent tr').count(), 100);
         assert.equal(await page.locator('#file-detail').innerText(), '20,000 target observations · Codex only');
+        for (const id of ['targets', 'recent']) {
+            const scroll = page.locator('#' + id).locator('xpath=ancestor::div[contains(@class,"scroll")]');
+            const before = await scroll.locator('th').first().boundingBox();
+            await scroll.evaluate(node => { node.scrollTop = 300; });
+            const after = await scroll.locator('th').first().boundingBox();
+            assert.ok(Math.abs(before.y - after.y) < 1, id + ' column headers stay visible while scrolling.');
+            assert.ok(await scroll.evaluate(node => node.scrollTop > 0));
+            await scroll.evaluate(node => { node.scrollTop = 0; });
+        }
         await page.locator('#query').fill('/19999.ts'); assert.equal(await page.locator('#targets tr').count(), 1);
         await page.locator('#query').fill('');
         const observed = Array.from({ length: 5 }, (_, i) => ({

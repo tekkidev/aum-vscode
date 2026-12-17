@@ -367,5 +367,11 @@
   "Share of output": "Part de la sortie",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "Les barres montrent la durée médiane. Les repères montrent P95 : 95 % des valeurs mesurées sont inférieures ou égales à ce seuil.",
   "The share uses only responses reporting both reasoning and output counts.": "La part utilise uniquement les réponses indiquant les nombres de tokens de raisonnement et de sortie.",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Estimations en USD fournies par le prestataire, pas des frais d’abonnement. Les coûts absents restent inconnus."
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Estimations en USD fournies par le prestataire, pas des frais d’abonnement. Les coûts absents restent inconnus.",
+  "Copy path": "Copier le chemin",
+  "Could not copy the path.": "Impossible de copier le chemin.",
+  "Could not show the target in your file manager.": "Impossible d’afficher la cible dans le gestionnaire de fichiers.",
+  "{0} (click to copy)": "{0} (cliquer pour copier)",
+  "Copied": "Copié",
+  "Last seen": "Dernière observation"
 }

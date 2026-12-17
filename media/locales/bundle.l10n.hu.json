@@ -367,5 +367,11 @@
   "Share of output": "Kimeneti arány",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "A sávok a medián időtartamot mutatják. A jelölők a P95-öt: a mért értékek 95%-a ennél kisebb vagy ezzel egyenlő.",
   "The share uses only responses reporting both reasoning and output counts.": "Az arány csak a következtetési és kimeneti tokenszámot egyaránt jelentő válaszokat használja.",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "A szolgáltató USD-ben jelentett becslései, nem előfizetési díjak. A hiányzó költségek ismeretlenek maradnak."
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "A szolgáltató USD-ben jelentett becslései, nem előfizetési díjak. A hiányzó költségek ismeretlenek maradnak.",
+  "Copy path": "Elérési út másolása",
+  "Could not copy the path.": "Nem sikerült másolni az elérési utat.",
+  "Could not show the target in your file manager.": "Nem sikerült megjeleníteni a célt a fájlkezelőben.",
+  "{0} (click to copy)": "{0} (kattintson a másoláshoz)",
+  "Copied": "Másolva",
+  "Last seen": "Utoljára észlelve"
 }

@@ -367,5 +367,11 @@
   "Share of output": "출력 비율",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "막대는 소요 시간의 중앙값을 보여 줍니다. 표시는 P95로, 측정값의 95%가 이 값 이하입니다.",
   "The share uses only responses reporting both reasoning and output counts.": "비율은 추론 및 출력 토큰 수를 모두 보고한 응답만 사용합니다.",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "공급자가 보고한 USD 추정치이며 구독 요금이 아닙니다. 누락된 비용은 알 수 없음으로 남습니다."
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "공급자가 보고한 USD 추정치이며 구독 요금이 아닙니다. 누락된 비용은 알 수 없음으로 남습니다.",
+  "Copy path": "경로 복사",
+  "Could not copy the path.": "경로를 복사할 수 없습니다.",
+  "Could not show the target in your file manager.": "파일 관리자에서 대상을 표시할 수 없습니다.",
+  "{0} (click to copy)": "{0} (클릭하여 복사)",
+  "Copied": "복사됨",
+  "Last seen": "마지막 관측"
 }

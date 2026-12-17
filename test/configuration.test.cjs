@@ -484,3 +484,25 @@ test('relative-name consent from older setup does not silently enable full paths
         await manager.restore(); assert.equal(await readFile(path, 'utf8'), original);
     } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+
+test('collection tolerates unrelated Codex edits while setup and restoration preserve them', async () => fixture(async (path, hookPath, manager) => {
+    await writeFile(path, 'model="synthetic"\n');
+    await manager.apply({ ...defaults(path), files: true }, endpoint, token, command);
+    const applied = await readFile(path, 'utf8');
+    const changed = applied.replace('model="synthetic"', 'model="synthetic-other"') + '\n' + approval('/synthetic/hooks.json:post_tool_use:0:0');
+    await writeFile(path, changed);
+    const status = await manager.status(path, command);
+    assert.equal(status.conflict, true);
+    assert.equal(status.collectionConflict, false);
+    await assert.rejects(manager.apply({ ...defaults(path), files: true }, endpoint, token, command), /outside/);
+    await assert.rejects(manager.restore(), /cancelled/);
+    assert.equal(await readFile(path, 'utf8'), changed);
+    for (const altered of [changed.replace(token, 'b'.repeat(64)), changed.replace('log_user_prompt = false', 'log_user_prompt = true'), changed + '\n[invalid\n']) {
+        await writeFile(path, altered);
+        assert.equal((await manager.status(path, command)).collectionConflict, true);
+    }
+    await writeFile(path, changed);
+    await writeFile(hookPath, '{"hooks":{}}\n');
+    assert.equal((await manager.status(path, command)).collectionConflict, true);
+}));

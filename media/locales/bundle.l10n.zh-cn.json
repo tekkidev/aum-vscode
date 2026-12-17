@@ -367,5 +367,11 @@
   "Share of output": "占输出的比例",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "条形显示耗时中位数。标记显示 P95：95% 的测量值不超过该值。",
   "The share uses only responses reporting both reasoning and output counts.": "该比例仅使用同时报告推理令牌数和输出令牌数的响应。",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "提供商报告的美元估算值，并非订阅费用。缺失的费用保持未知。"
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "提供商报告的美元估算值，并非订阅费用。缺失的费用保持未知。",
+  "Copy path": "复制路径",
+  "Could not copy the path.": "无法复制路径。",
+  "Could not show the target in your file manager.": "无法在文件管理器中显示目标。",
+  "{0} (click to copy)": "{0}（点击复制）",
+  "Copied": "已复制",
+  "Last seen": "最后观测"
 }

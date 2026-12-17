@@ -367,5 +367,11 @@
   "Share of output": "Podíl na výstupu",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "Sloupce ukazují medián trvání. Značky ukazují P95: 95 % naměřených hodnot je na této úrovni nebo níže.",
   "The share uses only responses reporting both reasoning and output counts.": "Podíl používá pouze odpovědi s uvedeným počtem tokenů uvažování i výstupu.",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Odhady v USD od poskytovatele, nikoli poplatky za předplatné. Chybějící náklady zůstávají neznámé."
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Odhady v USD od poskytovatele, nikoli poplatky za předplatné. Chybějící náklady zůstávají neznámé.",
+  "Copy path": "Kopírovat cestu",
+  "Could not copy the path.": "Cestu se nepodařilo zkopírovat.",
+  "Could not show the target in your file manager.": "Cíl se nepodařilo zobrazit ve správci souborů.",
+  "{0} (click to copy)": "{0} (kliknutím zkopírovat)",
+  "Copied": "Zkopírováno",
+  "Last seen": "Naposledy zaznamenáno"
 }

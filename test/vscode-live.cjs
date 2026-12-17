@@ -11,6 +11,11 @@ const { chromium } = require('playwright-core');
 const { envelope, log, compactionMetric } = require('./fixtures.cjs');
 const { closeEditor } = require('./editor-lifecycle.cjs');
 
+function versionAtLeast(value, minimum) {
+    const actual = value.split('.').map(Number); const required = minimum.split('.').map(Number);
+    for (let i = 0; i < 3; i++) if (actual[i] !== required[i]) return actual[i] > required[i];
+    return true;
+}
 async function freePort() {
     const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
@@ -32,11 +37,37 @@ async function main() {
     await writeFile(join(fixture, 'package.json'), JSON.stringify({ name: 'assistant-settings', publisher: 'synthetic', version: '0.0.0', engines: { vscode: '*' }, contributes: { configuration: { properties } } }));
     const config = join(directory, 'config.toml');
     const original = '# synthetic configuration\nmodel = "synthetic-model"\n'; await writeFile(config, original);
-    const child = spawn(process.env.VSCODE_EXECUTABLE || 'code', ['--no-sandbox', '--disable-gpu', process.env.DISPLAY ? '--ozone-platform=x11' : '--ozone-platform=headless',
+    const executable = process.env.VSCODE_EXECUTABLE || 'code';
+    const marketplaceVersion = process.env.AGENT_USAGE_METER_TEST_MARKETPLACE_VERSION;
+    let extensionPath = process.env.AGENT_USAGE_METER_TEST_EXTENSION || resolve(__dirname, '..');
+    if (marketplaceVersion) {
+        assert.match(marketplaceVersion, /^(latest|\d+\.\d+\.\d+)$/, 'Choose latest or a stable Marketplace release version.');
+        assert.ok(!process.env.AGENT_USAGE_METER_TEST_EXTENSION, 'Marketplace checks must not load a development extension.');
+        const target = 'vadikus.agent-usage-meter' + (marketplaceVersion === 'latest' ? '' : '@' + marketplaceVersion);
+        const installed = spawnSync(executable, ['--user-data-dir', profile, '--extensions-dir', join(directory, 'extensions'),
+            '--password-store=basic', '--use-inmemory-secretstorage', '--install-extension', target, '--force', '--disable-telemetry'],
+        { encoding: 'utf8', timeout: 180000, maxBuffer: 1024 * 1024, env: { ...process.env, OTEL_SDK_DISABLED: 'true', OTEL_PROPAGATORS: 'none' } });
+        assert.equal(installed.status, 0, 'Marketplace installation failed: ' + (installed.error?.message || installed.stderr || installed.stdout));
+        const candidates = (await readdir(join(directory, 'extensions'), { withFileTypes: true }))
+            .filter(entry => entry.isDirectory() && entry.name.startsWith('vadikus.agent-usage-meter-'));
+        assert.equal(candidates.length, 1, 'Exactly one Marketplace release must be installed.');
+        extensionPath = join(directory, 'extensions', candidates[0].name);
+    }
+    const manifest = JSON.parse(await readFile(join(extensionPath, 'package.json'), 'utf8'));
+    assert.equal(manifest.publisher, 'vadikus'); assert.equal(manifest.name, 'agent-usage-meter');
+    assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+    if (marketplaceVersion) {
+        if (marketplaceVersion !== 'latest') assert.equal(manifest.version, marketplaceVersion);
+        console.log('Installed Marketplace extension: vadikus.agent-usage-meter@' + manifest.version);
+    }
+    assert.ok(versionAtLeast(manifest.version, '0.1.2'), 'This integration suite requires extension version 0.1.2 or later.');
+    const version013OrLater = versionAtLeast(manifest.version, '0.1.3');
+    console.log('Testing installed release contract: ' + manifest.version + (version013OrLater ? ' (target controls and configuration-edit resume)' : ' (baseline targets and unchanged-configuration resume)'));
+    const child = spawn(executable, ['--no-sandbox', '--disable-gpu', process.env.DISPLAY ? '--ozone-platform=x11' : '--ozone-platform=headless',
         // Keep synthetic backups in memory and never unlock the user's keyring.
         '--password-store=basic', '--use-inmemory-secretstorage', '--disable-extension=vscode.github-authentication', '--disable-extension=vscode.microsoft-authentication',
         '--user-data-dir', profile, '--extensions-dir', join(directory, 'extensions'),
-        '--extensionDevelopmentPath=' + (process.env.AGENT_USAGE_METER_TEST_EXTENSION || resolve(__dirname, '..')),
+        ...(marketplaceVersion ? [] : ['--extensionDevelopmentPath=' + extensionPath]),
         '--remote-debugging-port=' + debugPort, '--remote-debugging-address=127.0.0.1',
         '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-telemetry', '--disable-updates', '--wait', workspace],
         { stdio: 'ignore', env: { ...process.env, OTEL_SDK_DISABLED: 'true', OTEL_PROPAGATORS: 'none', CODEX_HOME: directory } });
@@ -156,6 +187,22 @@ async function main() {
         await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
         const applied = await readFile(config, 'utf8'); const token = applied.match(/Bearer ([a-f0-9]{64})/)?.[1];
         assert.ok(token, 'The local receiver credential was written only to the synthetic config.');
+        await dashboard.locator('#receiver-toggle').click();
+        await dashboard.locator('#receiver-label').filter({ hasText: 'Start collection' }).waitFor({ state: 'visible' });
+        if (version013OrLater) {
+            const changedModel = applied.replace('model = "synthetic-model"', 'model = "synthetic-other"');
+            assert.notEqual(changedModel, applied);
+            await writeFile(config, changedModel);
+            await dashboard.locator('#receiver-toggle').click();
+            await dashboard.locator('#receiver-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'visible' });
+            assert.equal(await readFile(config, 'utf8'), changedModel, 'Resuming collection preserves unrelated model edits.');
+            await writeFile(config, applied);
+        } else {
+            await dashboard.locator('#receiver-toggle').click();
+            await dashboard.locator('#receiver-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'visible' });
+            assert.equal(await readFile(config, 'utf8'), applied, 'Resuming a published release preserves its applied configuration.');
+        }
+
         assert.equal(JSON.parse(await readFile(join(directory, 'hooks.json'), 'utf8')).hooks.PostToolUse.length, 1);
         assert.equal((await fetch(`http://127.0.0.1:${port}/v1/logs`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
             body: JSON.stringify(envelope([log('codex.tool_result', { tool_name: 'synthetic_read', success: true })])) })).status, 200);
@@ -172,17 +219,29 @@ async function main() {
         assert.ok(helperConfig, 'The hook command uses the generated receiver configuration.');
         const helper = join(dirname(helperConfig), 'codex-hook.cjs');
         assert.ok(hookCommand.includes(helper), 'The hook points to stable extension storage.');
-        assert.ok(!hookCommand.includes(process.env.AGENT_USAGE_METER_TEST_EXTENSION || resolve(__dirname, '..')), 'The hook does not point into a versioned extension directory.');
+        assert.ok(!hookCommand.includes(extensionPath), 'The hook does not point into a versioned extension directory.');
         const metadata = spawnSync(process.execPath, [helper, '--config', helperConfig], {
             input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'read_file', tool_use_id: 'synthetic-target', session_id: 'synthetic',
                 cwd: workspace, tool_input: { path: join(workspace, 'docs', 'guide.md'), paths: [join(directory, 'outside-workspace.ts'), join(directory, '.ssh', 'id_ed25519')], url: 'https://docs.example.test/private?token=SYNTHETIC_SECRET' } }),
             encoding: 'utf8', timeout: 5000, env: { ...process.env, OTEL_SDK_DISABLED: 'true', OTEL_PROPAGATORS: 'none' },
         });
         assert.equal(metadata.status, 0); assert.equal(metadata.stdout, ''); assert.equal(metadata.stderr, '');
-        await dashboard.locator('#targets').filter({ hasText: 'docs/guide.md' }).waitFor({ state: 'attached' });
-        assert.ok((await dashboard.locator('#targets').innerText()).includes(join(workspace, 'docs', 'guide.md')));
-        assert.ok((await dashboard.locator('#targets').innerText()).includes(join(directory, 'outside-workspace.ts')));
-        assert.ok((await dashboard.locator('#targets tr.caution').innerText()).includes(join(directory, '.ssh', 'id_ed25519')));
+        if (version013OrLater) {
+            await dashboard.locator('#targets .path-label').first().waitFor({ state: 'attached' });
+            const displayedPath = path => path.replace(/\\/g, '/');
+            const retainedPaths = await dashboard.locator('#targets .path-label').evaluateAll(nodes => nodes.map(node => node.dataset.path));
+            assert.ok(retainedPaths.includes(displayedPath(join(workspace, 'docs', 'guide.md'))));
+            assert.ok(retainedPaths.includes(displayedPath(join(directory, 'outside-workspace.ts'))));
+            assert.equal(await dashboard.locator('#targets tr.caution .path-label').getAttribute('data-path'), displayedPath(join(directory, '.ssh', 'id_ed25519')));
+            assert.equal(await dashboard.locator('#targets tr.caution [data-target-action=target-copy]').isEnabled(), true);
+            assert.equal(await dashboard.locator('#targets tr.caution [data-target-action=target-reveal]').getAttribute('title'), displayedPath(join(directory, '.ssh')));
+        } else {
+            await dashboard.locator('#targets').filter({ hasText: 'docs/guide.md' }).waitFor({ state: 'attached' });
+            const targets = await dashboard.locator('#targets').innerText();
+            assert.ok(targets.includes(join(workspace, 'docs', 'guide.md')));
+            assert.ok(targets.includes(join(directory, 'outside-workspace.ts')));
+            assert.ok((await dashboard.locator('#targets tr.caution').innerText()).includes(join(directory, '.ssh', 'id_ed25519')));
+        }
         assert.equal(await dashboard.locator('#warnings').innerText(), '1');
         await dashboard.locator('#domains').filter({ hasText: 'docs.example.test' }).waitFor({ state: 'attached' });
         assert.equal(await dashboard.locator('#recent').innerText().then(text => text.includes('SYNTHETIC_SECRET')), false);

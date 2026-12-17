@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 import { open, mkdir, rename, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { object } from './model';
 import { openRegularFile } from './regular-file';
@@ -125,6 +126,22 @@ async function acceptsFile(file: SavedFile, current: string | null, config: bool
         // when removing it recovers an exact saved file, allowing trailing newlines.
         const base = state.base.trimEnd();
         return ['', '\n', '\n\n', '\r\n', '\r\n\r\n'].some(ending => file.accepted.includes(digest(base + ending)) || base + ending === file.original);
+    } catch { return false; }
+}
+// Starting a receiver does not modify agent files. Unrelated settings may change
+// while managed telemetry, privacy choices and hook registration remain intact.
+async function acceptsCollection(file: SavedFile, current: string | null, options: SetupOptions): Promise<boolean> {
+    if (typeof file.applied !== 'string' || current === null) return false;
+    try {
+        const { parseTOML, getStaticTOMLValue } = await import('toml-eslint-parser');
+        const managed = (text: string) => {
+            const value = getStaticTOMLValue(parseTOML(text)) as Record<string, unknown>;
+            const hooks = Object.fromEntries(Object.entries(object(value.hooks) ?? {}).filter(([key]) => key !== 'state'));
+            return [value.otel, options.disableAnalytics ? value.analytics : undefined,
+                options.disableFeedback ? value.feedback : undefined,
+                Object.keys(hooks).length ? hooks : undefined];
+        };
+        return isDeepStrictEqual(managed(current), managed(file.applied));
     } catch { return false; }
 }
 const approvalId = (id: string) => process.platform === 'win32' ? id.toLowerCase() : id;
@@ -301,7 +318,7 @@ export class CodexConfiguration {
         return { fileNames, domains: saved?.options.files === true && saved.options.domains === true,
             ...(fileNames ? { relativeNamesOnly: (saved?.configurationRevision ?? 1) < fullPathConsentRevision } : {}) };
     }
-    async status(path?: string, command?: string): Promise<{ options?: SetupOptions; managed: boolean; conflict: boolean; needsUpdate?: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' }> {
+    async status(path?: string, command?: string): Promise<{ options?: SetupOptions; managed: boolean; conflict: boolean; collectionConflict?: boolean; needsUpdate?: boolean; hook: 'installed' | 'missing' | 'disabled' | 'changed' }> {
         const saved = await this.backup();
         if (!saved) {
             let found = false;
@@ -311,10 +328,13 @@ export class CodexConfiguration {
             }
             return { managed: false, conflict: false, hook: found ? 'installed' : 'disabled' };
         }
-        let conflict = false; let hook: 'installed' | 'missing' | 'disabled' | 'changed' = saved.options.files ? 'missing' : 'disabled';
+        let conflict = false; let collectionConflict = false; let hook: 'installed' | 'missing' | 'disabled' | 'changed' = saved.options.files ? 'missing' : 'disabled';
         for (const [i, file] of saved.files.entries()) {
             const current = await read(file.path);
-            if (!await acceptsFile(file, current, i === 0)) { conflict = true; }
+            if (!await acceptsFile(file, current, i === 0)) {
+                conflict = true;
+                if (i !== 0 || !await acceptsCollection(file, current, saved.options)) collectionConflict = true;
+            }
             if (file.path.endsWith('hooks.json') && saved.options.files) {
                 hook = command && hasHook(hookDocument(current).list, command) ? 'installed' : current === null || current === file.original ? 'missing' : file.accepted.includes(digest(current)) ? 'installed' : 'changed';
             }
@@ -325,7 +345,7 @@ export class CodexConfiguration {
         }
         // Keep the earlier collection contract until the expanded path option is explicitly applied.
         const options = (saved.configurationRevision ?? 1) < fullPathConsentRevision ? { ...saved.options, fileNames: false } : saved.options;
-        return { options, managed: true, conflict, hook, needsUpdate: (saved.configurationRevision ?? 1) < configurationRevision };
+        return { options, managed: true, conflict, collectionConflict, hook, needsUpdate: (saved.configurationRevision ?? 1) < configurationRevision };
     }
     private async lock<T>(run: () => Promise<T>): Promise<T> {
         return withConfigurationLock(this.coordinationDirectory, run);

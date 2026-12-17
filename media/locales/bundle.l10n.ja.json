@@ -367,5 +367,11 @@
   "Share of output": "出力に占める割合",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "棒は所要時間の中央値を示します。印はP95を示し、測定値の95%がこの値以下になります。",
   "The share uses only responses reporting both reasoning and output counts.": "割合には、推論と出力の両方のトークン数を報告する応答のみを使用します。",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "プロバイダーが報告した米ドル建ての推定額で、サブスクリプション料金ではありません。費用が報告されていない場合は不明のままです。"
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "プロバイダーが報告した米ドル建ての推定額で、サブスクリプション料金ではありません。費用が報告されていない場合は不明のままです。",
+  "Copy path": "パスをコピー",
+  "Could not copy the path.": "パスをコピーできませんでした。",
+  "Could not show the target in your file manager.": "ファイルマネージャーで対象を表示できませんでした。",
+  "{0} (click to copy)": "{0}（クリックしてコピー）",
+  "Copied": "コピーしました",
+  "Last seen": "最終観測"
 }

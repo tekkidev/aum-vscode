@@ -2,7 +2,7 @@
   "name": "agent-usage-meter",
   "displayName": "Agent Usage Meter",
   "description": "Explore coding-agent activity, tool calls, token usage and latency. Local monitoring for OpenAI Codex, GitHub Copilot and Claude Code.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "vadikus",
   "private": true,
   "author": {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3
+
+### Changed
+
+- Improved dashboard tables with file-path copying and file-manager access.
+- URL domains now show session groups and last-seen times.
+- Monitoring status shows active local receiver addresses.
+
+### Fixed
+
+- Unrelated Codex configuration edits no longer block collection.
+
 ## 0.1.2
 
 ### Added

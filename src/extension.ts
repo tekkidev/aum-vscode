@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
+import { targetPathDetails } from './target-path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -79,6 +80,7 @@ class Dashboard {
         if (value) this.error = value;
     }
     private readonly maintenance: ReturnType<typeof setInterval>;
+    private copiedTarget?: { id: string; expiresAt: number };
     private language = 'en';
     private systemHourCycle: HourCycle = 'h23';
     private t(source: string, ...args: (string | number)[]): string { return translate(this.messages, source, ...args); }
@@ -138,7 +140,7 @@ class Dashboard {
         this.collection = new ProviderCollection({
             codex: {
                 manualStart: true, running: () => !!this.receiver,
-                status: async () => { const status = await this.configuration.status(); return { configured: status.managed, conflict: status.conflict }; },
+                status: async () => { const status = await this.configuration.status(); return { configured: status.managed, conflict: status.collectionConflict ?? status.conflict }; },
                 start: () => this.start(), stop: () => this.stopCodex(),
             },
             copilot: {
@@ -198,6 +200,29 @@ class Dashboard {
         panel.onDidDispose(() => { messages.dispose(); visibility.dispose(); this.panel = undefined; this.dirtyPanels.clear(); });
     }
     async run(action: string, options?: unknown): Promise<void> {
+        if (action === 'target-copy' || action === 'target-reveal') {
+            if (this.busy || this.disposed) return;
+            this.copiedTarget = undefined;
+            this.busy = true;
+            try {
+                await this.ready;
+                if (this.disposed) return;
+                this.requireTrust();
+                const id = object(options)?.id;
+                if (typeof id !== 'string' || id.length > 256) return;
+                // Resolve the current retained record, never a path supplied by the webview.
+                const event = this.store.snapshot().find(event => event.id === id && event.kind === 'file');
+                const details = targetPathDetails(event?.filePath, event?.targetType === 'directory');
+                if (!event?.filePath || !details || action === 'target-reveal' && !details.local) return;
+                if (action === 'target-copy') {
+                    await vscode.env.clipboard.writeText(event.filePath);
+                    this.copiedTarget = { id: event.id, expiresAt: Date.now() + 1400 };
+                } else { await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(event.filePath)); }
+            } catch {
+                this.error = action === 'target-copy' ? 'Could not copy the path.' : 'Could not show the target in your file manager.';
+            } finally { this.busy = false; this.post(); }
+            return;
+        }
         if (action === 'export-reveal') {
             if (this.busy || this.disposed || !this.notice || !this.noticeExport || object(options)?.id !== this.noticeId) return;
             const selected = this.noticeExport;
@@ -321,7 +346,8 @@ class Dashboard {
     private async startFromSetup(selected: Provider, value: unknown): Promise<boolean> {
         let manualStart = false;
         const status = selected === 'codex' ? await this.configuration.status() : selected === 'claude' ? await this.claudeConfiguration.status() : await this.assistantConfiguration.status();
-        if (status.conflict) throw new SetupError('Resolve external configuration changes in Agent setup before starting collection.');
+        const conflict = selected === 'codex' && 'collectionConflict' in status ? status.collectionConflict ?? status.conflict : status.conflict;
+        if (conflict) throw new SetupError('Resolve external configuration changes in Agent setup before starting collection.');
         if (!status.managed || (selected === 'claude' && 'configured' in status && !status.configured) || this.dirtyPanels.has(selected)) {
             const apply = this.t('Apply and start'); const manual = this.t('Start without applying');
             const answer = await vscode.window.showWarningMessage(this.t(status.managed ? 'Apply your changes before starting collection?' : 'Apply collection settings before starting?'), { modal: true }, apply, ...(selected === 'codex' ? [manual] : []));
@@ -705,7 +731,8 @@ class Dashboard {
         this.status.tooltip = this.collecting ? 'Agent Usage Meter - ' + this.t('Local monitoring running') : 'Agent Usage Meter - ' + this.t('Local monitoring stopped');
         if (this.panel?.visible && !this.disposed) {
             try {
-                void Promise.resolve(this.panel.webview.postMessage({ type: 'state', noticeExportName: this.notice && this.noticeExport ? basename(this.noticeExport.fsPath) : undefined, noticeProvider: this.notice ? this.noticeProvider : undefined, noticeId: this.notice ? this.noticeId : undefined, noticeExpiresAt: this.notice ? this.noticeExpiresAt : undefined, restartHint: this.t('In VS Code, press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P'), aboutOpen: this.aboutOpen, draftRevision: this.draftRevision, preferences: this.preferences, settingsOpen: this.settingsOpen, activeSince: this.activeSince, notice: this.notice ? this.t(this.notice, this.t('In VS Code, press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P')) : undefined, locale: this.language, systemHourCycle: this.systemHourCycle, messages: this.messages, latencyWarningMs: this.latencyWarningMs(), events: this.store.snapshot(),
+                void Promise.resolve(this.panel.webview.postMessage({ type: 'state', copiedTarget: this.copiedTarget, noticeExportName: this.notice && this.noticeExport ? basename(this.noticeExport.fsPath) : undefined, noticeProvider: this.notice ? this.noticeProvider : undefined, noticeId: this.notice ? this.noticeId : undefined, noticeExpiresAt: this.notice ? this.noticeExpiresAt : undefined, restartHint: this.t('In VS Code, press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P'), aboutOpen: this.aboutOpen, draftRevision: this.draftRevision, preferences: this.preferences, settingsOpen: this.settingsOpen, activeSince: this.activeSince, notice: this.notice ? this.t(this.notice, this.t('In VS Code, press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P')) : undefined, locale: this.language, systemHourCycle: this.systemHourCycle, messages: this.messages, latencyWarningMs: this.latencyWarningMs(), events: this.store.snapshot().map(event => event.kind === 'file' && event.filePath
+                        ? { ...event, pathDetails: targetPathDetails(event.filePath, event.targetType === 'directory') } : event),
                     spans: this.assistantAdapter.snapshot(), running: this.collecting, claudeRunning: !!this.claudeReceiver, claudeEndpoint: this.claudeReceiver?.endpoint, claudeSetup: this.claudeView, receiverRunning: !!this.receiver, assistantRunning: !!this.assistantReader?.running, endpoint: this.receiver?.endpoint, error: this.error, errorId: this.error ? this.errorId : undefined, errorExpiresAt: this.error ? this.errorExpiresAt : undefined, busy: this.busy, setup: this.setupView, assistantSetup: this.assistantView, setupTab: this.setupTab, enabledProviders: [...this.enabledProviders] }))
                     .catch(() => { /* The webview may close before delivery; ready resends the current state. */ });
             } catch { /* A disposed webview cannot receive updates. */ }

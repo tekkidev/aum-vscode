@@ -367,5 +367,11 @@
   "Share of output": "Ποσοστό εξόδου",
   "Bars show median duration. Markers show P95: 95% of measured values are at or below it.": "Οι μπάρες δείχνουν τη διάμεση διάρκεια. Οι δείκτες δείχνουν το P95: το 95% των μετρήσεων είναι ίσο ή μικρότερο από αυτή την τιμή.",
   "The share uses only responses reporting both reasoning and output counts.": "Το ποσοστό χρησιμοποιεί μόνο απαντήσεις που αναφέρουν πλήθη token συλλογισμού και εξόδου.",
-  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Εκτιμήσεις σε USD από τον πάροχο, όχι χρεώσεις συνδρομής. Τα ελλείποντα κόστη παραμένουν άγνωστα."
+  "Provider-reported USD estimates, not subscription charges. Missing costs stay unknown.": "Εκτιμήσεις σε USD από τον πάροχο, όχι χρεώσεις συνδρομής. Τα ελλείποντα κόστη παραμένουν άγνωστα.",
+  "Copy path": "Αντιγραφή διαδρομής",
+  "Could not copy the path.": "Δεν ήταν δυνατή η αντιγραφή της διαδρομής.",
+  "Could not show the target in your file manager.": "Δεν ήταν δυνατή η εμφάνιση του προορισμού στη διαχείριση αρχείων.",
+  "{0} (click to copy)": "{0} (κλικ για αντιγραφή)",
+  "Copied": "Αντιγράφηκε",
+  "Last seen": "Τελευταία παρατήρηση"
 }
