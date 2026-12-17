@@ -80,7 +80,8 @@ only by trusted users. It does not require administrator privileges.
 File paths and URL domains are separate opt-ins. With path collection enabled,
 full target paths are retained, including sensitive targets and locations outside
 the session directory. Warnings classify targets without masking their paths.
-Paths are validated display metadata, never used to read, open or execute targets.
+Collection validates paths without accessing their targets. You can explicitly
+copy a retained path or reveal its target in your system file manager.
 Path fields are limited to 512 characters. Malformed or oversized paths are
 omitted without losing the observation or its warning. Earlier relative-name
 consent does not enable full-path collection until setup is reviewed and applied.
