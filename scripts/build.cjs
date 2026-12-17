@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 const { build } = require('esbuild');
 const { copyFileSync } = require('node:fs');
-Promise.all([build({ entryPoints: { extension: 'src/extension.ts', 'codex-hook': 'src/hook.ts', 'history-worker': 'src/history-worker.ts' },
+Promise.all([build({ entryPoints: { extension: 'src/extension.ts', 'codex-hook': 'src/hook.ts', 'cursor-hook': 'src/cursor-hook.ts', 'history-worker': 'src/history-worker.ts' },
     outdir: 'dist', outExtension: { '.js': '.cjs' }, bundle: true, platform: 'node', format: 'cjs',
     target: 'node20', external: ['vscode'], minify: true, keepNames: true, legalComments: 'eof' }),
     build({ entryPoints: ['src/activity.ts'], outfile: 'media/activity-data.js', bundle: true, platform: 'browser', format: 'iife',

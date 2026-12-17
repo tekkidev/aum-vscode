@@ -31,5 +31,8 @@
   "timeFormat.option.0": "Sistema",
   "timeFormat.option.1": "12 ore",
   "timeFormat.option.2": "24 ore",
-  "workspaceTrust.description": "Considera attendibile questa area di lavoro per configurare gli agenti di programmazione e raccogliere attività locale."
+  "workspaceTrust.description": "Considera attendibile questa area di lavoro per configurare gli agenti di programmazione e raccogliere attività locale.",
+  "setting.tableRowLimit": "Numero massimo di righe nelle tabelle delle attività. Non modifica conservazione, totali o esportazioni.",
+  "setting.cursorPort": "Porta del ricevitore Cursor",
+  "defaultSource.option.4": "Cursor"
 }

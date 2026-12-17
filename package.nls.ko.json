@@ -31,5 +31,8 @@
   "timeFormat.option.0": "시스템",
   "timeFormat.option.1": "12시간제",
   "timeFormat.option.2": "24시간제",
-  "workspaceTrust.description": "코딩 에이전트를 구성하고 로컬 활동을 수집하려면 이 작업 영역을 신뢰하세요."
+  "workspaceTrust.description": "코딩 에이전트를 구성하고 로컬 활동을 수집하려면 이 작업 영역을 신뢰하세요.",
+  "setting.tableRowLimit": "활동 테이블에 표시할 최대 행 수입니다. 보관 기간, 합계 또는 내보내기는 변경하지 않습니다.",
+  "setting.cursorPort": "Cursor 수신 포트",
+  "defaultSource.option.4": "Cursor"
 }

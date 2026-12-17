@@ -3,6 +3,7 @@
 import type { ActivityEvent } from './model';
 import { providerIds, Source } from './providers';
 export { providerIds } from './providers';
+export { tableRowLimit } from './table-limits';
 export { usageDiagnostics } from './diagnostics';
 
 export interface ActivityBucket {
@@ -70,7 +71,7 @@ export function usageSummary(events: readonly ActivityEvent[], source: Source = 
         responses: measured.length, samples: durations.length,
         latency: durations.length ? durations.reduce((sum, event) => sum + event.durationMs!, 0) / durations.length : undefined,
         sessions: new Set(selected.filter(event => event.session).map(event => JSON.stringify([event.adapter, event.session]))).size,
-        warnings: source !== 'all' && source !== 'codex' ? undefined : files.filter(event => event.fileCategory === 'sensitive-pattern').length,
+        warnings: source !== 'all' && !['codex', 'cursor'].includes(source) ? undefined : files.filter(event => event.fileCategory === 'sensitive-pattern').length,
         targets: files.length,
     };
 }

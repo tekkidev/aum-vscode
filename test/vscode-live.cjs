@@ -24,11 +24,11 @@ async function main() {
     const directory = await mkdtemp(join(tmpdir(), 'agent-usage-meter-editor-'));
     const profile = join(directory, 'profile'); const workspace = join(directory, 'workspace');
     await mkdir(join(profile, 'User'), { recursive: true }); await mkdir(workspace);
-    const port = await freePort(); let claudePort = await freePort(); while (claudePort === port) claudePort = await freePort(); const debugPort = await freePort();
+    const port = await freePort(); let cursorPort = await freePort(); while (cursorPort === port) cursorPort = await freePort(); let claudePort = await freePort(); while ([port, cursorPort].includes(claudePort)) claudePort = await freePort(); const debugPort = await freePort();
     await writeFile(join(profile, 'User', 'settings.json'), JSON.stringify({
         'telemetry.telemetryLevel': 'off', 'window.dialogStyle': 'custom', 'update.mode': 'none', 'extensions.autoUpdate': false,
         'extensions.autoCheckUpdates': false, 'chat.mcp.discovery.enabled': false, 'chat.disableAIFeatures': true,
-        'agent-usage-meter.port': port, 'agent-usage-meter.claudePort': claudePort,
+        'agent-usage-meter.port': port, 'agent-usage-meter.claudePort': claudePort, 'agent-usage-meter.cursorPort': cursorPort,
     }));
     // Register only synthetic settings: no real assistant extension or account is loaded.
     const fixture = join(directory, 'extensions', 'synthetic.assistant-settings'); await mkdir(fixture, { recursive: true });
@@ -121,7 +121,7 @@ async function main() {
         const openProvider = async selected => {
             if (!await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('nav [data-action=setup]'));
             await clickAndSettle(dashboard.locator('#provider-tab-' + selected));
-            await dashboard.locator(selected === 'codex' ? '#setup-panel' : selected === 'claude' ? '#claude-panel' : '#assistant-panel').waitFor({ state: 'visible' });
+            await dashboard.locator(selected === 'codex' ? '#setup-panel' : selected === 'claude' ? '#claude-panel' : selected === 'cursor' ? '#cursor-panel' : '#assistant-panel').waitFor({ state: 'visible' });
         };
         const showDashboard = async () => { if (await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('[data-action=setup-close]')); };
         await dashboard.locator('.header-actions [data-action=settings]').click();
@@ -464,6 +464,53 @@ async function main() {
         assert.match(await dashboard.locator('#live-details').innerText(), /Claude Code · 4 retained events/);
         await dashboard.locator('#source').selectOption('all'); assert.equal(await dashboard.locator('#split-calls .provider-measurement').count(), 3);
         await delay(1800); assert.ok(!(await readFile(historyPath)).includes(Buffer.from('SYNTHETIC_PRIVATE')));
+        if (manifest.contributes.configuration.properties['agent-usage-meter.cursorPort']) {
+            // Exercise the fourth provider through the real dashboard and packaged helper.
+            const cursorConfig = join(directory, 'cursor-user', 'hooks.json');
+            await mkdir(dirname(cursorConfig), { recursive: true });
+            const cursorOriginal = '{"version":1,"hooks":{"stop":[{"command":"synthetic-existing-hook"}]}}\n';
+            await writeFile(cursorConfig, cursorOriginal);
+            await openProvider('cursor'); await dashboard.locator('#cursor-config-path').fill(cursorConfig);
+            await dashboard.locator('#cursor-files').check(); await dashboard.locator('#cursor-file-names').check(); await dashboard.locator('#cursor-domain-names').check();
+            await dashboard.locator('#cursor-apply').click(); await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+            const hooks = JSON.parse(await readFile(cursorConfig, 'utf8'));
+            assert.equal(hooks.hooks.stop[0].command, 'synthetic-existing-hook');
+            const configArgument = hooks.hooks.postToolUse[0].command.match(/--config ['"]([^'"]+)['"]/)?.[1]; assert.ok(configArgument);
+            const cursorReceiverConfig = JSON.parse(await readFile(configArgument, 'utf8'));
+            assert.notEqual(cursorReceiverConfig.token, token); assert.notEqual(cursorReceiverConfig.token, claudeToken);
+            const invokeCursor = async payload => new Promise((resolve, reject) => {
+                const child = spawn(process.execPath, [join(dirname(configArgument), 'cursor-hook.cjs'), '--config', configArgument], { stdio: ['pipe', 'pipe', 'pipe'] });
+                let stdout = '', stderr = ''; child.stdout.on('data', bytes => { stdout += bytes; }); child.stderr.on('data', bytes => { stderr += bytes; });
+                child.once('error', reject); child.once('exit', code => { try { assert.equal(code, 0); assert.equal(stdout, '{}'); assert.equal(stderr, ''); resolve(); } catch (error) { reject(error); } }); child.stdin.end(JSON.stringify(payload));
+            });
+            const payload = { hook_event_name: 'postToolUse', conversation_id: 'synthetic-cursor-session', generation_id: 'synthetic-turn', tool_use_id: 'synthetic-cursor-call', tool_name: 'Read', duration: 25, cwd: workspace,
+                tool_input: { file_path: join(workspace, 'README.md'), url: 'https://docs.example.test/path?secret=SYNTHETIC_PRIVATE' }, tool_output: 'SYNTHETIC_PRIVATE', user_email: 'SYNTHETIC_PRIVATE' };
+            await invokeCursor(payload);
+            await showDashboard(); await dashboard.locator('#source').selectOption('cursor');
+            await dashboard.locator('#calls').filter({ hasText: /^1$/ }).waitFor({ state: 'visible' });
+            assert.equal(await dashboard.locator('#tokens').innerText(), '—');
+            await dashboard.locator('#targets .path-label').first().waitFor({ state: 'visible' });
+            assert.match(await dashboard.locator('#domains').innerText(), /docs.example.test/);
+            assert.ok(!(await dashboard.locator('#recent').innerText()).includes('SYNTHETIC_PRIVATE'));
+            for (const provider of ['codex', 'copilot', 'claude', 'cursor']) assert.match(await dashboard.locator('#provider-status-' + provider).innerText(), /Collecting/);
+            assert.equal(await dashboard.locator('#footer-receivers .receiver-address').count(), 3);
+            await openProvider('cursor'); await dashboard.locator('#cursor-apply').click();
+            await dashboard.locator('#provider-status-cursor').filter({ hasText: 'Paused' }).waitFor({ state: 'attached' });
+            for (const provider of ['codex', 'copilot', 'claude']) assert.match(await dashboard.locator('#provider-status-' + provider).innerText(), /Collecting/);
+            await assert.rejects(fetch('http://127.0.0.1:' + cursorPort + '/v1/hooks', { method: 'POST' }));
+            await dashboard.locator('#cursor-apply').click(); await dashboard.locator('#provider-status-cursor').filter({ hasText: 'Collecting' }).waitFor({ state: 'attached' });
+            await invokeCursor({ ...payload, tool_use_id: 'synthetic-cursor-second' });
+            await showDashboard(); await dashboard.locator('#source').selectOption('cursor'); await dashboard.locator('#calls').filter({ hasText: /^2$/ }).waitFor({ state: 'visible' });
+            await openProvider('cursor'); await dashboard.locator('#cursor-file-names').uncheck(); await dashboard.locator('#cursor-domain-names').uncheck(); await dashboard.locator('#cursor-apply').click();
+            await dashboard.locator('#cursor-file-names').waitFor({ state: 'visible' });
+            await showDashboard(); await dashboard.locator('#source').selectOption('cursor');
+            assert.equal(await dashboard.locator('#targets .path-label').count(), 0);
+            await delay(1800); assert.ok(!(await readFile(historyPath)).includes(Buffer.from('SYNTHETIC_PRIVATE')));
+            await openProvider('cursor'); await dashboard.locator('#cursor-restore').click(); await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+            assert.equal(await readFile(cursorConfig, 'utf8'), cursorOriginal);
+            await assert.rejects(readFile(configArgument), { code: 'ENOENT' });
+            await dashboard.locator('#source').selectOption('all');
+        }
         await openProvider('claude'); await dashboard.locator('#claude-restore').click();
         await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
         assert.equal(await readFile(claudeConfig, 'utf8'), claudeOriginal);
@@ -495,7 +542,7 @@ async function main() {
         assert.ok(!(await readFile(historyPath)).includes(Buffer.from('synthetic_third_tool')), 'Confirmed clear removes persisted events.');
         await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-editor-setup.png') });
         passed = true;
-        console.log('PASS: three simultaneous providers including Claude Code, separate receiver credentials, reversible user settings, tabbed setup, split measurements, independent stop/restore, source filters and resume; authenticated exports, privacy opt-out and exact configuration restoration in an isolated editor.');
+        console.log('PASS: simultaneous supported providers, separate receiver credentials, reversible user settings, tabbed setup, split measurements, independent stop/restore, source filters and resume; authenticated exports, privacy opt-out and exact configuration restoration in an isolated editor.');
     } finally {
         if (!browser) {
             try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`, { timeout: 2000 }); } catch { /* Startup may have failed before Electron listened. */ }

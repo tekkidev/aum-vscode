@@ -52,8 +52,10 @@ For editor debugging, open this repository in VS Code and press **F5**. Run
 Keep provider decoding under `src/adapters`, separate from collection transport.
 `ProviderCollection` coordinates collectors through `CollectionIntegration`; keep
 start admission, configuration conflict checks and independent shutdown there.
-Provider settings, transport ownership and Codex-only hook consent stay with their
-own implementations. Add synthetic
+Provider settings, transport ownership and target consent stay with their own
+implementations. Cursor desktop hooks use the documented camelCase schema and a
+separate authenticated receiver. Keep tool completions separate from token
+measurements, and keep Cursor and Codex target consent independent. Add synthetic
 regression tests for payload changes, missing measurements and unsupported
 events. Hook edits must not grant trust: revoke approvals for changed hook slots
 and preserve unrelated approvals. Cover partial-write failures and concurrent

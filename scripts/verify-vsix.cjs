@@ -15,7 +15,7 @@ assert.equal(manifest.repository.url, 'https://github.com/tekkidev/aum-vscode.gi
 const entries = execFileSync('unzip', ['-Z1', resolve(file)], { encoding: 'utf8' }).trim().split('\n');
 const allowed = new Set(['[Content_Types].xml', 'extension.vsixmanifest', ...[
     'package.json', 'readme.md', 'changelog.md', 'LICENSE.txt', 'SECURITY.md', 'ThirdPartyNotices.md',
-    'dist/extension.cjs', 'dist/codex-hook.cjs', 'dist/history-worker.cjs', 'dist/sqlite.wasm',
+    'dist/extension.cjs', 'dist/codex-hook.cjs', 'dist/cursor-hook.cjs', 'dist/history-worker.cjs', 'dist/sqlite.wasm',
     'media/dashboard.css', 'media/dashboard.js', 'media/activity-data.js', 'media/icon.png', 'media/logo.svg',
     'media/screenshots/dashboard.png',
 ].map(file => 'extension/' + file)]);
@@ -25,7 +25,7 @@ for (const language of languages) {
     allowed.add('extension/package.nls' + suffix + '.json'); allowed.add('extension/media/locales/bundle.l10n' + suffix + '.json');
 }
 assert.deepEqual([...entries].sort(), [...allowed].sort(), 'Ship only runtime files and public package assets.');
-for (const entry of ['dist/extension.cjs', 'dist/codex-hook.cjs', 'dist/history-worker.cjs', 'dist/sqlite.wasm', 'LICENSE.txt', 'SECURITY.md', 'ThirdPartyNotices.md', 'media/screenshots/dashboard.png']) {
+for (const entry of ['dist/extension.cjs', 'dist/codex-hook.cjs', 'dist/cursor-hook.cjs', 'dist/history-worker.cjs', 'dist/sqlite.wasm', 'LICENSE.txt', 'SECURITY.md', 'ThirdPartyNotices.md', 'media/screenshots/dashboard.png']) {
     assert.ok(entries.includes('extension/' + entry), 'Required package content: ' + entry);
 }
 assert.equal(extract('extension/media/screenshots/dashboard.png').subarray(0, 8).toString('hex'), '89504e470d0a1a0a');

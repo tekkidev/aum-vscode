@@ -8,7 +8,7 @@ const { build } = require('esbuild');
 
 test('third-party notices cover actual bundled packages, full license texts and icon artwork', async () => {
     const root = resolve(__dirname, '..'); const notices = readFileSync(join(root, 'ThirdPartyNotices.md'), 'utf8');
-    const result = await build({ absWorkingDir: root, entryPoints: ['src/extension.ts', 'src/hook.ts', 'src/history-worker.ts'],
+    const result = await build({ absWorkingDir: root, entryPoints: ['src/extension.ts', 'src/hook.ts', 'src/cursor-hook.ts', 'src/history-worker.ts'],
         outdir: 'license-audit', write: false, metafile: true, bundle: true, platform: 'node', format: 'cjs',
         target: 'node20', external: ['vscode'], minify: true, keepNames: true, legalComments: 'eof', logLevel: 'silent' });
     const bundled = new Set(Object.keys(result.metafile.inputs).filter(name => name.startsWith('node_modules/')).map(name => {

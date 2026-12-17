@@ -37,6 +37,7 @@ body:
         - OpenAI Codex
         - GitHub Copilot
         - Claude Code
+        - Cursor
         - Dashboard or shared settings
     validations:
       required: true

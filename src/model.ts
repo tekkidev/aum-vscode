@@ -83,9 +83,9 @@ export class ActivityStore {
         }
         return added;
     }
-    redactTargets(options: { fileNames?: boolean; domains?: boolean }): void {
-        this.events = this.events.filter(event => options.domains === true || event.kind !== 'web').map(event => {
-            if (options.fileNames === true || event.filePath === undefined) { return event; }
+    redactTargets(options: { fileNames?: boolean; domains?: boolean }, adapter?: string): void {
+        this.events = this.events.filter(event => adapter !== undefined && event.adapter !== adapter || options.domains === true || event.kind !== 'web').map(event => {
+            if (adapter !== undefined && event.adapter !== adapter || options.fileNames === true || event.filePath === undefined) { return event; }
             const { filePath: _path, ...safe } = event; return safe;
         });
         this.seen.clear(); for (const event of this.events) { this.seen.add(event.id); }

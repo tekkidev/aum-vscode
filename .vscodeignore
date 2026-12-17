@@ -9,6 +9,7 @@
 !ThirdPartyNotices.md
 !dist/extension.cjs
 !dist/codex-hook.cjs
+!dist/cursor-hook.cjs
 !dist/history-worker.cjs
 !dist/sqlite.wasm
 !media/dashboard.css

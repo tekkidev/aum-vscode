@@ -35,6 +35,25 @@ async function main() {
             window.acquireVsCodeApi = () => ({ postMessage: message => { window.messages.push(message); if (['about', 'about-close'].includes(message.action)) window.postMessage({ ...window.latestSyntheticState, aboutOpen: message.action === 'about', settingsOpen: false, setupTab: undefined }, location.origin); }, getState: () => state, setState: value => { state = value; } });
         });
         const html = dashboardHtml({ css: origin + '/dashboard.css', js: origin + '/dashboard.js', chartjs: origin + '/activity-data.js', version: require('../package.json').version, cspSource: origin, nonce: 'synthetic-nonce' });
+        // Keep icons bounded before the webview stylesheet arrives.
+        const startup = await browser.newPage({ viewport: { width: 1200, height: 900 }, javaScriptEnabled: false });
+        let releaseStyles;
+        const stylesPending = new Promise(resolve => { releaseStyles = resolve; });
+        await startup.route(origin + '/dashboard.css', async route => { await stylesPending; await route.continue(); });
+        await startup.route(origin + '/startup', route => route.fulfill({ body: html, contentType: 'text/html' }));
+        try {
+            await startup.goto(origin + '/startup', { waitUntil: 'commit' });
+            await startup.locator('.brand-robot').waitFor({ state: 'attached' });
+            const beforeStyles = await startup.locator('.brand-robot').boundingBox();
+            assert.equal(beforeStyles.width, 48, 'The robot keeps its intrinsic width while CSS is pending.');
+            assert.equal(beforeStyles.height, 48, 'The robot keeps its intrinsic height while CSS is pending.');
+            const icons = await startup.locator('svg.icon').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+            assert.ok(icons.every(box => box.width <= 48 && box.height <= 48), 'Other icons also stay bounded without CSS.');
+            releaseStyles();
+            await startup.waitForLoadState('load');
+            const afterStyles = await startup.locator('.brand-robot').boundingBox();
+            assert.equal(afterStyles.width, 48); assert.equal(afterStyles.height, 48);
+        } finally { releaseStyles(); await startup.close(); }
         await page.route(origin + '/index', route => route.fulfill({ body: html, contentType: 'text/html' }));
         await page.clock.install({ time: Date.now() });
         await page.goto(origin + '/index');
@@ -137,7 +156,8 @@ async function main() {
                 document.body.className = theme;
                 document.body.style.setProperty('--vscode-foreground', color);
             }, { theme, color });
-            assert.equal(await page.locator('.robot-mouth').evaluate(icon => getComputedStyle(icon).fill), color);
+            assert.equal(await page.locator('.robot-mouth').evaluate(icon => getComputedStyle(icon).fill), theme === 'vscode-high-contrast' ? color : 'rgb(191, 195, 200)');
+            assert.equal(await page.locator('.robot-face').evaluate(icon => getComputedStyle(icon).fill), theme === 'vscode-high-contrast' ? await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor) : 'rgb(6, 13, 35)');
         }
         await page.evaluate(() => { document.body.className = 'vscode-dark'; document.body.style.removeProperty('--vscode-foreground'); });
         assert.equal(await page.locator('.header-actions button').count(), 3);
@@ -191,7 +211,7 @@ async function main() {
         for (const id of ['approved', 'denied', 'unknown']) assert.equal(await page.locator('#approval-' + id).innerText(), '1');
         assert.equal(await page.locator('.metrics article').count(), 6);
         const summaryFonts = await page.locator('.activity-stat-code').evaluateAll(nodes => nodes.map(node => ({ code: getComputedStyle(node).fontSize, metric: getComputedStyle(node.closest('article')).fontSize })));
-        assert.equal(summaryFonts.length, 3); assert.ok(summaryFonts.every(value => value.code === value.metric), 'TC, IT and OT match the Max/Recent text size.');
+        assert.equal(summaryFonts.length, 3); assert.ok(summaryFonts.every(value => value.code === value.metric), 'TC, IT and OT match the activity reading text size.');
         assert.equal(await page.locator('.header-status .info-toggle').count(), 0);
         assert.equal(await page.locator('.spark').count(), 6); assert.ok(await page.locator('.spark rect').count() > 0);
         assert.equal(await page.locator('#tool-pie .pie-slice').count(), 3);
@@ -260,6 +280,35 @@ async function main() {
                 await cell.focus(); assert.equal(await cell.evaluate(node => node === document.activeElement), true);
             }
             await notify(original);
+        }
+        {
+            const previous = await page.evaluate(() => window.latestSyntheticState), now = Date.now();
+            const events = [
+                { id: 'tool-zero', adapter: 'claude', kind: 'tool', timestamp: now, tool: 'Measured', outcome: 'success', toolInputBytes: 0, toolOutputBytes: 32 },
+                { id: 'tool-unknown', adapter: 'codex', kind: 'tool', timestamp: now, tool: 'Missing', outcome: 'unknown' },
+                { id: 'tokens-full', adapter: 'codex', kind: 'model', timestamp: now, model: 'request-model', outcome: 'unknown', inputTokens: 20000, outputTokens: 500 },
+                { id: 'tokens-zero', adapter: 'claude', kind: 'model', timestamp: now, outcome: 'success', inputTokens: 0, outputTokens: 0 },
+                { id: 'tokens-partial', adapter: 'copilot', kind: 'model', timestamp: now, outcome: 'unknown', outputTokens: 10 },
+                { id: 'tokens-api', adapter: 'claude', kind: 'api', timestamp: now, outcome: 'success', inputTokens: 999, httpStatus: 200 }
+            ];
+            await notify({ type: 'state', events, locale: 'en', messages: {} });
+            const tokenCell = id => page.locator('#recent tr[data-observation-id="' + id + '"] td').nth(5);
+            assert.equal(await page.locator('#recent-tokens-header').isVisible(), true);
+            assert.equal(await page.locator('#recent tr[data-observation-id="tokens-api"] td').nth(6).innerText(), 'HTTP 200');
+            for (const [id, value] of [['tokens-full', '20K / 500'], ['tokens-zero', '0 / 0'], ['tokens-partial', '— / 10'], ['tokens-api', '—'], ['tool-zero', '—']]) assert.equal(await tokenCell(id).innerText(), value);
+            assert.equal(await tokenCell('tokens-full').getAttribute('title'), 'Input tokens: 20,000 · Output tokens: 500');
+            await tokenCell('tokens-full').focus(); assert.equal(await tokenCell('tokens-full').evaluate(cell => cell === document.activeElement), true);
+            const headers = page.locator('#tools').locator('..').locator('thead th');
+            for (const index of [3, 7, 8]) assert.equal(await headers.nth(index).isVisible(), true);
+            await page.locator('#query').fill('Measured');
+            assert.equal(await headers.nth(3).isVisible(), false);
+            assert.equal(await headers.nth(7).isVisible(), true, 'An explicit zero is a size measurement.');
+            assert.equal(await page.locator('#tools td').nth(7).innerText(), '0');
+            assert.equal(await page.locator('#recent-tokens-header').isVisible(), false);
+            await page.locator('#query').fill('Missing');
+            assert.equal(await headers.nth(3).isVisible(), true);
+            for (const index of [7, 8]) assert.equal(await headers.nth(index).isVisible(), false);
+            await page.locator('#query').fill(''); await notify(previous);
         }
         {
             const previous = await page.evaluate(() => window.latestSyntheticState), now = Date.now();
@@ -335,7 +384,8 @@ async function main() {
             await page.locator('#response-diagnostics details').evaluate(node => { node.open = false; });
             await notify({ type: 'state', events: [{ id: 'timing-only', adapter: 'copilot', kind: 'model', timestamp: now, model: 'timing-only-model', reasoningTokens: 3, firstTokenMs: 0 }], locale: 'en', messages: {} });
             const timingOnly = page.locator('#models tr').filter({ hasText: 'timing-only-model' });
-            assert.equal(await timingOnly.locator('td').nth(2).innerText(), '0 of 1 responses');
+            assert.equal(await timingOnly.locator('td').nth(2).innerText(), '0 of 1');
+            assert.equal(await timingOnly.locator('td').nth(2).getAttribute('title'), '0 of 1 responses');
             assert.equal(await timingOnly.locator('td').nth(3).innerText(), '—');
             assert.equal(await timingOnly.locator('td').nth(5).innerText(), '3');
             assert.equal(await timingOnly.locator('td').nth(6).innerText(), '0 ms / 0 ms');
@@ -426,6 +476,23 @@ async function main() {
         assert.equal(await page.locator('#chart .chart-hit').count(), 15);
         await page.locator('#chart-window').selectOption('60');
         assert.equal(await page.locator('#chart .chart-hit').count(), 60);
+        assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'chart-window', options: { minutes: 60 } });
+        {
+            const previous = await page.evaluate(() => window.latestSyntheticState);
+            const restored = await browser.newPage();
+            try {
+                await restored.addInitScript(() => { window.acquireVsCodeApi = () => ({ getState: () => undefined, setState() {}, postMessage() {} }); });
+                await restored.route(origin + '/restored', route => route.fulfill({ body: html, contentType: 'text/html' }));
+                await restored.goto(origin + '/restored');
+                const restoredState = { ...previous, preferences: require('../out/preferences').defaults, chartMinutes: 60 };
+                await restored.evaluate(value => window.postMessage(value, location.origin), restoredState);
+                await restored.waitForFunction(() => document.getElementById('chart-window').value === '60');
+                assert.equal(await restored.locator('#chart .chart-hit').count(), 60, 'A recreated webview restores the saved selection over the default.');
+                await restored.locator('#chart-window').selectOption('30');
+                await restored.evaluate(value => window.postMessage(value, location.origin), restoredState);
+                assert.equal(await restored.locator('#chart-window').inputValue(), '30', 'A delayed unchanged host state does not undo a new selection.');
+            } finally { await restored.close(); }
+        }
         await page.locator('#chart-window').selectOption('15');
         await page.locator('h1').click();
         await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-dashboard.png'), fullPage: true });
@@ -446,16 +513,34 @@ async function main() {
         await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { origin: 'https://example.test', data: { type: 'state', events: [] } })));
         assert.equal(await page.locator('#calls').innerText(), '1');
         {
-            const now = Date.now(); const event = { id: 'copilot-event', adapter: 'copilot', kind: 'tool', timestamp: now, tool: 'synthetic_tool', outcome: 'success', durationMs: 10 };
+            const now = Date.now(); const event = { id: 'copilot:child', adapter: 'copilot', kind: 'tool', timestamp: now, tool: 'synthetic_tool', outcome: 'success', durationMs: 10 };
+            const request = { id: 'copilot:request', adapter: 'copilot', kind: 'model', timestamp: now, model: 'synthetic-model', outcome: 'success', inputTokens: 20000, outputTokens: 500 };
             const spans = [{ id: 'parent', trace: 'trace', service: 'editor-assistant', name: 'invoke_agent', start: now - 20, end: now, kind: 0, outcome: 'success' },
+                { id: 'request', parent: 'parent', trace: 'trace', service: 'editor-assistant', name: 'chat synthetic-model', start: now - 20, end: now - 10, kind: 0, outcome: 'success' },
                 { id: 'child', parent: 'parent', trace: 'trace', service: 'editor-assistant', name: 'execute_tool synthetic_tool', start: now - 10, end: now, kind: 0, outcome: 'error' },
                 { id: 'orphan', parent: 'absent', trace: 'trace', service: 'editor-assistant', name: '<img src=x onerror=alert(1)>', start: now - 10, end: now, kind: 0, outcome: 'unknown' }];
-            await page.evaluate(({ event, spans }) => window.postMessage({ type: 'state', events: [event], spans }, location.origin), { event, spans });
+            await notify({ type: 'state', events: [event, request], spans, locale: 'en', messages: {} });
             await page.locator('#source').selectOption('copilot'); await page.waitForFunction(() => document.getElementById('calls').textContent === '1');
             assert.equal(await page.locator('#sessions').innerText(), '0'); assert.equal(await page.locator('#warnings').innerText(), '—');
-            await page.locator('#traces summary').click(); await page.locator('.span-row').first().waitFor(); assert.equal(await page.locator('.span-row').count(), 3);
+            await page.locator('#traces summary').click(); await page.locator('.span-row').first().waitFor(); assert.equal(await page.locator('.span-row').count(), 4);
             assert.match(await page.locator('#traces').innerText(), /parent not received/); assert.equal(await page.locator('#traces img').count(), 0);
             assert.equal(await page.locator('#traces').isVisible(), true);
+            assert.equal(await page.locator('#traces .span-tokens').innerText(), '20K input · 500 output');
+            assert.equal(await page.locator('#traces .span-tokens').getAttribute('title'), 'Input tokens: 20,000 · Output tokens: 500');
+            const linked = page.locator('#traces button[data-span-id="request"]');
+            await linked.focus(); await linked.press('Enter');
+            assert.equal(await page.evaluate(() => document.activeElement.dataset.observationId), request.id);
+            await notify({ type: 'state', events: [event, request], spans, locale: 'en', messages: {} });
+            assert.equal(await page.evaluate(() => document.activeElement.dataset.observationId), request.id, 'The linked observation keeps focus after refresh.');
+            await page.locator('#traces button[data-span-id="request"]').focus();
+            await notify({ type: 'state', events: [event, request], spans, locale: 'en', messages: {} });
+            assert.equal(await page.evaluate(() => document.activeElement.dataset.spanId), 'request', 'Trace buttons keep focus after refresh.');
+            await page.locator('#query').fill('synthetic_tool');
+            assert.equal(await page.locator('#traces button[data-span-id="request"]').count(), 0, 'No link points to a filtered-out row.');
+            assert.equal(await page.locator('#traces .span-tokens').count(), 1, 'Trace context remains independent of activity filters.');
+            await page.locator('#query').fill('');
+            await notify({ type: 'state', events: [event], spans, locale: 'en', messages: {} });
+            assert.equal(await page.locator('#traces .span-tokens').count(), 0, 'Pruned measurements are not reconstructed from timing.');
             for (const provider of ['codex', 'claude']) {
                 await page.locator('#source').selectOption(provider);
                 assert.equal(await page.locator('#traces').isVisible(), false, 'Copilot traces stay out of ' + provider);
@@ -501,9 +586,9 @@ async function main() {
             assert.equal(await page.locator('#split-warnings .copilot strong').innerText(), '—'); assert.equal(await page.locator('.metric-split:visible').count(), 6);
             const bars = () => page.locator('#chart .calls-bar').evaluateAll(nodes => nodes.reduce((sum, node) => sum + Number(node.dataset.calls), 0));
             assert.equal(await bars(), 7);
-            assert.equal(await page.locator('#activity-calls-max').innerText(), 'Max: 7');
-            assert.equal(await page.locator('#activity-input-max').innerText(), 'Max: 600');
-            assert.equal(await page.locator('#activity-output-max').innerText(), 'Max: 70');
+            assert.equal(await page.locator('#activity-calls-max').innerText(), '7');
+            assert.equal(await page.locator('#activity-input-max').innerText(), '600');
+            assert.equal(await page.locator('#activity-output-max').innerText(), '70');
             assert.equal(await page.locator('#api-total').innerText(), '3'); assert.equal(await page.locator('#api-errors').innerText(), '1'); assert.equal(await page.locator('#api-unknown').innerText(), '1');
             assert.equal(await page.locator('#approval-approved').innerText(), '2'); assert.equal(await page.locator('#approval-denied').innerText(), '1');
             assert.equal(await page.locator('#api-statuses tr').count(), 3);
@@ -511,7 +596,7 @@ async function main() {
             assert.ok(heights.every(height => height === heights[0]));
             assert.match(await page.locator('.robot-shell').getAttribute('fill'), /meter-shell/); assert.match(await page.locator('.robot-visor').getAttribute('fill'), /meter-visor/);
             await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-combined.png'), fullPage: true });
-            await page.locator('#source').selectOption('codex'); assert.equal(await bars(), 3); assert.equal(await page.locator('#activity-input-max').innerText(), 'Max: 100'); assert.equal(await page.locator('#activity-calls-max').innerText(), 'Max: 3'); assert.equal(await page.locator('.metric-split:visible').count(), 0);
+            await page.locator('#source').selectOption('codex'); assert.equal(await bars(), 3); assert.equal(await page.locator('#activity-input-max').innerText(), '100'); assert.equal(await page.locator('#activity-calls-max').innerText(), '3'); assert.equal(await page.locator('.metric-split:visible').count(), 0);
             await page.locator('#source').selectOption('copilot'); assert.equal(await bars(), 4); assert.equal(await page.locator('#request-panels').isVisible(), false);
             assert.equal(await page.locator('#warnings').innerText(), '—');
             await page.locator('#source').selectOption('all');
@@ -527,12 +612,23 @@ async function main() {
         ]);
         await page.waitForFunction(() => document.getElementById('token-detail').textContent === '2 measured responses');
         assert.equal((await page.locator('#chart path[data-series=input]').getAttribute('d')).match(/M/g).length, 2, 'Missing measurements break the token line.');
-        assert.equal(await page.locator('#activity-input-max').innerText(), 'Max: 200');
-        assert.equal(await page.locator('#activity-output-max').innerText(), 'Max: 20');
-        assert.equal(await page.locator('#activity-input-recent').innerText(), 'Recent: —');
-        assert.equal(await page.locator('#activity-output-recent').innerText(), 'Recent: —');
+        assert.equal(await page.locator('#activity-input-max').innerText(), '200');
+        assert.equal(await page.locator('#activity-output-max').innerText(), '20');
+        assert.equal(await page.locator('#activity-input-recent').innerText(), '—');
+        assert.equal(await page.locator('#activity-output-recent').innerText(), '—');
         assert.ok(Number(await page.locator('#chart').getAttribute('data-token-max')) < 300, 'Incomplete token buckets do not distort the visible axis.');
         assert.equal(await page.locator('.activity-summary .activity-stat').count(), 3);
+        for (const key of ['calls', 'input', 'output']) {
+            for (const [reading, label] of [['max', 'Max'], ['recent', 'Recent']]) {
+                const element = page.locator('#activity-' + key + '-' + reading);
+                const value = await element.innerText();
+                assert.equal(await element.getAttribute('title'), label + ': ' + value);
+                assert.equal(await element.getAttribute('aria-label'), label + ': ' + value);
+                assert.equal(await element.getAttribute('role'), 'img');
+                assert.equal(await element.locator('svg[aria-hidden=true]').count(), 1);
+                await element.focus(); assert.equal(await element.evaluate(node => document.activeElement === node), true);
+            }
+        }
         assert.equal(await page.locator('.activity-summary h2').count(), 0);
         assert.deepEqual(await page.locator('.activity-stat-code').allTextContents(), ['TC', 'IT', 'OT']);
         const cardTints = await page.locator('.activity-stat').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
@@ -571,7 +667,10 @@ async function main() {
                 }));
                 assert.ok(bounds.every(box => Math.abs(box.width - bounds[0].width) < 1), 'Equal provider columns at ' + width);
                 assert.ok(bounds.every(box => box.right <= width && !box.overflow), 'Provider labels fit at ' + width);
-                if (width > 480) assert.ok(bounds.every(box => box.top === bounds[0].top && box.height === bounds[0].height), 'Three equal tabs at ' + width);
+                assert.equal(bounds.length, 4);
+                const columns = width > 1000 ? 4 : width > 480 ? 2 : 1;
+                assert.equal(new Set(bounds.map(box => box.top)).size, 4 / columns, 'Responsive provider rows at ' + width);
+                assert.ok(bounds.every(box => box.height === bounds[0].height), 'Equal provider tab heights at ' + width);
             }
             await page.setViewportSize({ width: 1400, height: 1100 });
             const assistantSetup = { managed: false, conflict: false, mode: 'editor', supported: ['editor'] };
@@ -801,6 +900,8 @@ async function main() {
         }
         {
             const prefs = require('../out/preferences').defaults;
+            await notify({ type: 'state', events: [], preferences: prefs });
+            await page.locator('#source').selectOption('all'); await page.locator('#query').fill('');
             const allLocales = require('node:fs').readdirSync(join(__dirname, '../media/locales')).filter(file => /^bundle\.l10n\..+\.json$/.test(file));
             for (const file of allLocales) {
                 const locale = file.slice('bundle.l10n.'.length, -5); const messages = JSON.parse(await readFile(join(__dirname, '../media/locales', file), 'utf8'));
@@ -812,6 +913,14 @@ async function main() {
                 assert.equal(await page.locator('html').getAttribute('lang'), locale);
                 assert.equal(await page.locator('#receiver-label').innerText(), messages['Start collection']);
                 assert.equal(await page.locator('#footer-monitoring').innerText(), messages['Local monitoring']);
+                assert.equal(await page.locator('#recent-tokens-header').textContent(), messages['Tokens (in/out)']);
+                assert.equal(await page.locator('#cursor-panel strong').innerText(), messages['Start a new Cursor chat after applying or restoring.']);
+                assert.ok(Number(await page.locator('#cursor-panel strong').evaluate(element => getComputedStyle(element).fontWeight)) >= 600);
+                assert.deepEqual(await page.locator('#settings-panel .settings-group legend').allTextContents(), ['General', 'Limits', 'Monitoring'].map(key => messages[key]));
+                assert.equal(await page.locator('#settings-limits p').innerText(), messages['Row limits affect display only. Totals and exports use all retained activity.']);
+                await notify({ type: 'state', events: [{ id: 'synthetic-sensitive-target', adapter: 'codex', kind: 'file', timestamp: Date.now(), outcome: 'unknown', fileCategory: 'sensitive-pattern' }], locale, messages, preferences: { ...prefs, language: selection }, settingsOpen: true });
+                assert.equal(await page.locator('#targets .target-warning').getAttribute('title'), messages['Matches a sensitive-path pattern']);
+                assert.equal(await page.locator('#targets .target-warning').getAttribute('aria-label'), messages['Matches a sensitive-path pattern']);
                 assert.equal(await page.locator('#usage-diagnostics h2').innerText(), messages['Usage diagnostics']);
                 assert.equal(await page.locator('#cache-trend-heading').innerText(), messages['Cache read over time']);
                 assert.equal(await page.locator('#response-diagnostics h2').innerText(), messages['Response details']);
@@ -821,7 +930,15 @@ async function main() {
                 assert.equal(await page.locator('#notice-close').getAttribute('title'), messages['Dismiss notification']);
                 assert.equal(await page.locator('#setup-panel .setup-or').count(), 0);
                 assert.equal(await page.locator('.output-stat .activity-stat-icon').getAttribute('title'), messages['Output tokens']);
-                assert.equal(await page.locator('#activity-input-recent').textContent(), messages['Recent: {0}'].replace('{0}', '—'));
+                assert.equal(await page.locator('#activity-input-recent .activity-stat-value').textContent(), '—');
+                for (const key of ['calls', 'input', 'output']) {
+                    for (const [reading, label] of [['max', 'Max: {0}'], ['recent', 'Recent: {0}']]) {
+                        const element = page.locator('#activity-' + key + '-' + reading);
+                        const expected = messages[label].replace('{0}', await element.locator('.activity-stat-value').textContent());
+                        assert.equal(await element.getAttribute('title'), expected);
+                        assert.equal(await element.getAttribute('aria-label'), expected);
+                    }
+                }
                 assert.equal(await page.locator('#setting-language').inputValue(), locale === 'pt-br' ? 'pt-BR' : locale === 'zh-cn' ? 'zh-CN' : locale);
             }
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', messages: {}, preferences: { ...prefs, theme: 'light' }, settingsOpen: false }, location.origin), prefs);
@@ -832,8 +949,10 @@ async function main() {
             assert.equal(await page.locator('#metric-warnings').evaluate(node => getComputedStyle(node).borderTopColor), await page.locator('#metric-calls').evaluate(node => getComputedStyle(node).borderTopColor));
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', preferences: prefs, settingsOpen: true }, location.origin), prefs);
             await page.locator('#setting-maxEvents').fill('2000');
+            assert.equal(await page.locator('#setting-tableRowLimit').inputValue(), '100');
+            await page.locator('#setting-tableRowLimit').fill('125');
             await page.locator('[data-action=settings-apply]').click();
-            assert.ok(await page.evaluate(() => window.messages.some(message => message.action === 'settings-apply' && message.options.maxEvents === 2000 && message.options.exportFormat === 'json')));
+            assert.ok(await page.evaluate(() => window.messages.some(message => message.action === 'settings-apply' && message.options.maxEvents === 2000 && message.options.tableRowLimit === 125 && message.options.exportFormat === 'json')));
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', preferences: prefs, settingsOpen: true, busy: true }, location.origin), prefs);
             await page.waitForFunction(() => document.getElementById('setting-maxEvents').disabled);
             const noteFonts = await page.locator('#settings-panel .settings-info p').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fontSize));
@@ -842,6 +961,20 @@ async function main() {
             assert.equal(await page.locator('#settings-panel [data-action=settings-close]').count(), 1, 'Settings keeps its heading close control.');
             assert.equal(await page.locator('#settings-panel .setup-actions button').count(), 4);
             assert.notEqual(await page.locator('#settings-panel .settings-info').evaluate(node => getComputedStyle(node).backgroundColor), await page.locator('#settings-panel').evaluate(node => getComputedStyle(node).backgroundColor));
+            for (const theme of ['dark', 'light']) {
+                await notify({ type: 'state', events: [], preferences: { ...prefs, theme }, settingsOpen: true, busy: true });
+                for (const width of [360, 1200]) {
+                    await page.setViewportSize({ width, height: 1140 });
+                    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Table settings fit narrow panels.');
+                    const fields = await page.locator('#settings-panel .settings-group').evaluateAll(groups => groups.map(group => [...group.querySelectorAll('input,select')].map(field => ({ id: field.id, x: field.getBoundingClientRect().x, width: field.getBoundingClientRect().width }))));
+                    assert.deepEqual(fields.map(group => group.map(field => field.id.replace('setting-', ''))), [['theme', 'language', 'timeFormat', 'defaultSource', 'chartMinutes', 'exportFormat'], ['retentionDays', 'maxEvents', 'tableRowLimit'], ['port', 'claudePort', 'cursorPort', 'latencyWarningMs']]);
+                    for (let group = 1; group < fields.length; group++) for (let column = 0; column < 3; column++) {
+                        assert.ok(Math.abs(fields[0][column].x - fields[group][column].x) < 1, 'Settings groups share column alignment.');
+                        assert.ok(Math.abs(fields[0][column].width - fields[group][column].width) < 1, 'Settings controls share column widths.');
+                    }
+                }
+                await page.locator('#settings-panel').screenshot({ path: join(tmpdir(), 'agent-usage-meter-table-settings-' + theme + '.png') });
+            }
             await page.screenshot({ path: join(tmpdir(), 'aum-followups-settings.png'), fullPage: true });
             assert.equal(await page.locator('#setting-maxEvents').inputValue(), '2000', 'Incoming busy updates preserve the settings draft.');
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', preferences: prefs, running: true, receiverRunning: true, activeSince: Date.now() - 3661000, settingsOpen: false }, location.origin), prefs);
@@ -935,6 +1068,37 @@ async function main() {
         await page.screenshot({ path: join(tmpdir(), 'aum-missing-http-status.png'), fullPage: true });
         // Capture the real dashboard using fictional fixtures and no provider accounts.
         await page.setViewportSize({ width: 1200, height: 1140 });
+        // Cursor setup and filtering share the dashboard without fabricating missing token measurements.
+        {
+            const cursorSetup = { revision: 1, managed: true, configured: true, conflict: false, options: { path: '/synthetic/cursor/hooks.json', files: true, fileNames: true, domains: true } };
+            const events = [
+                { id: 'cursor-tool', adapter: 'cursor', kind: 'tool', tool: 'Read', timestamp: Date.now(), outcome: 'success', durationMs: 25, session: 'synthetic-cursor-session' },
+                { id: 'cursor-file', adapter: 'cursor', kind: 'file', tool: 'Read', timestamp: Date.now(), outcome: 'unknown', filePath: '/synthetic/.env', fileCategory: 'sensitive-pattern', fileType: 'other', operation: 'read', session: 'synthetic-cursor-session' },
+                { id: 'cursor-compact', adapter: 'cursor', kind: 'compaction', timestamp: Date.now(), outcome: 'unknown', compactionCount: 1, compactionType: 'auto', preTokens: 120000 }
+            ];
+            await page.setViewportSize({ width: 1400, height: 1100 });
+            await notify({ type: 'state', events, cursorSetup, setupTab: 'cursor', cursorRunning: true, running: true, cursorEndpoint: 'http://127.0.0.1:4822', enabledProviders: ['cursor'], preferences: require('../out/preferences').defaults });
+            await page.locator('#cursor-panel').waitFor({ state: 'visible' });
+            assert.equal(await page.locator('#cursor-config-path').inputValue(), cursorSetup.options.path);
+            assert.equal(await page.locator('#cursor-apply-label').innerText(), 'Stop collection');
+            await page.locator('#cursor-file-names').uncheck();
+            assert.equal(await page.locator('#cursor-apply-label').innerText(), 'Apply changes');
+            await page.locator('#cursor-apply').click();
+            assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'cursor-apply', options: { ...cursorSetup.options, fileNames: false } });
+            await notify({ type: 'state', events, cursorSetup, cursorRunning: true, running: true, cursorEndpoint: 'http://127.0.0.1:4822', enabledProviders: ['cursor'], preferences: require('../out/preferences').defaults });
+            await page.locator('#source').selectOption('cursor');
+            assert.equal(await page.locator('#calls').innerText(), '1'); assert.equal(await page.locator('#tokens').innerText(), '—'); assert.equal(await page.locator('#warnings').innerText(), '1');
+            assert.equal(await page.locator('#request-panels').isVisible(), false);
+            assert.equal(await page.locator('#targets tr').count(), 1); assert.equal(await page.locator('#compaction-total').innerText(), '1');
+            assert.match(await page.locator('#footer-receivers').innerText(), /127\.0\.0\.1:4822/);
+            assert.match(await page.locator('#footer-receivers [title]').getAttribute('title'), /Cursor/);
+            for (const theme of ['light', 'dark']) {
+                await notify({ type: 'state', events, cursorSetup, setupTab: 'cursor', cursorRunning: true, running: true, preferences: { ...require('../out/preferences').defaults, theme } });
+                await page.locator('#cursor-panel').waitFor({ state: 'visible' });
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+                await page.screenshot({ path: join(tmpdir(), 'aum-cursor-setup-' + theme + '.png'), fullPage: true });
+            }
+        }
         const screenshotNow = new Date('2026-12-01T13:45:37').getTime(); await page.clock.setSystemTime(screenshotNow);
         const scene = { type: 'state', events: screenshotEvents(screenshotNow), demo: true, running: true, receiverRunning: true, assistantRunning: true, claudeRunning: true, enabledProviders: ['codex', 'copilot', 'claude'], locale: 'en', preferences: { ...require('../out/preferences').defaults, timeFormat: '24h' } };
         await notify(scene); await page.locator('#dashboard-content').waitFor({ state: 'visible' });
@@ -1017,7 +1181,12 @@ async function main() {
             const reveal = page.locator('#targets [data-target-action=target-reveal]').nth(1); await reveal.click();
             assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'target-reveal', options: { id: pathEvents[1].id } });
             assert.equal(await page.locator('#targets [data-target-action=target-reveal]').nth(3).isDisabled(), process.platform !== 'win32');
-            assert.equal(await page.locator('#targets tr.caution .event-status').count(), 1);
+            const warning = page.locator('#targets tr.caution .target-warning');
+            assert.equal(await warning.count(), 1); assert.equal(await warning.locator('svg').count(), 1);
+            assert.equal(await warning.textContent(), '');
+            assert.equal(await warning.getAttribute('title'), 'Matches a sensitive-path pattern');
+            assert.equal(await warning.getAttribute('aria-label'), 'Matches a sensitive-path pattern');
+            await warning.focus(); assert.equal(await warning.evaluate(node => node === document.activeElement), true);
             for (const column of [2, 3, 4]) {
                 assert.equal(await page.locator('.target-table th').nth(column - 1).evaluate(node => getComputedStyle(node).textAlign), 'center');
                 assert.equal(await page.locator('#targets tr').first().locator('td').nth(column - 1).evaluate(node => getComputedStyle(node).textAlign), 'center');
@@ -1046,9 +1215,35 @@ async function main() {
             assert.ok(Math.abs(headers[0] - headers[1]) < 1, 'The HTTP and approval table headers align.');
             await page.locator('#request-panels').screenshot({ path: join(tmpdir(), 'agent-usage-meter-api-requests-' + theme + '.png') });
         }
+        {
+            const prefs = require('../out/preferences').defaults;
+            const rows = [];
+            for (let i = 0; i < 140; i++) {
+                const common = { adapter: 'codex', timestamp: screenshotNow - (140 - i) * 1000, outcome: 'success', session: 'session-' + i };
+                rows.push({ ...common, id: 'limit-tool-' + i, kind: 'tool', tool: 'tool-' + i, durationMs: 20 },
+                    { ...common, id: 'limit-file-' + i, kind: 'file', filePath: '/synthetic/project/file-' + i + '.ts', fileType: 'source', fileCategory: 'other', operation: 'read' },
+                    { ...common, id: 'limit-web-' + i, kind: 'web', domain: 'host-' + i + '.example.test' },
+                    { ...common, id: 'limit-model-' + i, kind: 'model', model: 'model-' + i, inputTokens: 10, outputTokens: 2 },
+                    { ...common, id: 'limit-decision-' + i, kind: 'decision', tool: 'tool-' + i, decision: 'approved' });
+            }
+            for (const [tableRowLimit, expected] of [[undefined, 100], [10, 10], [125, 125], [1000, 140], [20000, 100]]) {
+                await notify({ type: 'state', events: rows, preferences: { ...prefs, tableRowLimit } });
+                await page.locator('#source').selectOption('all');
+                for (const id of ['tools', 'models', 'approvals', 'targets', 'domains']) {
+                    assert.equal(await page.locator('#' + id + ' tr').count(), expected, id + ' follows the bounded display limit.');
+                }
+                assert.equal(await page.locator('#recent tr').count(), tableRowLimit === 1000 ? rows.length : expected);
+                assert.equal(await page.locator('#calls').innerText(), '140', 'Summary totals use all retained events.');
+                assert.equal(await page.locator('#recent tr').first().locator('td').nth(3).innerText(), 'tool-139', 'The recent table keeps the newest events.');
+            }
+        }
         const listeners = { ...scene, endpoint: 'http://127.0.0.1:4821', claudeEndpoint: 'http://127.0.0.1:4931' };
         await notify(listeners);
         assert.deepEqual(await page.locator('#footer-receivers > span').allTextContents(), ['· 127.0.0.1:4821', '· 127.0.0.1:4931']);
+        assert.equal(await page.locator('#footer-receivers .icon').count(), 2);
+        assert.deepEqual(await page.locator('#footer-receivers > span').evaluateAll(nodes => nodes.map(node => node.title)), ['Receives Codex activity locally', 'Receives Claude Code activity locally']);
+        await page.locator('#footer-receivers > span').first().focus();
+        assert.equal(await page.locator('#footer-receivers > span').first().getAttribute('aria-label'), 'Receives Codex activity locally: 127.0.0.1:4821');
         for (const width of [320, 1200]) {
             await page.setViewportSize({ width, height: 1140 });
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Receiver addresses wrap inside the footer.');
@@ -1057,6 +1252,7 @@ async function main() {
         assert.deepEqual(await page.locator('#live-receiver-addresses > span').allTextContents(), ['Codex 127.0.0.1:4821', 'Claude Code 127.0.0.1:4931']);
         for (const theme of ['dark', 'light']) {
             await notify({ ...listeners, demo: false, activeSince: screenshotNow - 348000, preferences: { ...scene.preferences, theme } });
+            await page.locator('footer').screenshot({ path: join(tmpdir(), 'agent-usage-meter-footer-' + theme + '.png') });
             await page.mouse.move(0, 0); await page.locator('#live').hover();
             await page.locator('#live-details').waitFor({ state: 'visible' });
             assert.equal(await page.locator('#status > .icon').count(), 1);
@@ -1069,20 +1265,20 @@ async function main() {
         assert.ok((await page.locator('#footer-receivers').innerText()).includes('4821'), 'Receiver addresses describe collection independently of the view filter.');
         await page.locator('#source').selectOption('all');
         await notify({ ...listeners, receiverRunning: false });
-        assert.equal(await page.locator('#footer-receivers').innerText(), '· 127.0.0.1:4931');
+        assert.equal(await page.locator('#footer-receivers').textContent(), '· 127.0.0.1:4931');
         assert.equal(await page.locator('#live-receiver-addresses').innerText(), '127.0.0.1:4931');
         await notify({ ...listeners, receiverRunning: false, claudeRunning: false });
         assert.equal(await page.locator('#footer-receivers').isVisible(), false, 'A file exporter has no receiver port.');
         assert.equal(await page.locator('#live-receivers').isVisible(), false);
         await notify({ ...listeners, endpoint: 'http://127.0.0.1:4999', claudeRunning: false });
-        assert.equal(await page.locator('#footer-receivers').innerText(), '· 127.0.0.1:4999');
+        assert.equal(await page.locator('#footer-receivers').textContent(), '· 127.0.0.1:4999');
         await notify({ ...listeners, endpoint: 'https://example.invalid/SYNTHETIC_PRIVATE', claudeEndpoint: 'not a URL' });
         assert.equal(await page.locator('#footer-receivers').isVisible(), false);
         assert.ok(!(await page.locator('footer').innerText()).includes('SYNTHETIC_PRIVATE'));
         const volume = Array.from({ length: 20000 }, (_, i) => ({ ...pathEvents[1], id: 'synthetic-volume-' + i, filePath: '/synthetic/' + 'a'.repeat(420) + '/' + i + '.ts' }));
         await notify({ ...scene, events: volume });
         assert.equal(await page.locator('#targets tr').count(), 100); assert.equal(await page.locator('#recent tr').count(), 100);
-        assert.equal(await page.locator('#file-detail').innerText(), '20,000 target observations · Codex only');
+        assert.equal(await page.locator('#file-detail').innerText(), '20,000 target observations');
         for (const id of ['targets', 'recent']) {
             const scroll = page.locator('#' + id).locator('xpath=ancestor::div[contains(@class,"scroll")]');
             const before = await scroll.locator('th').first().boundingBox();
@@ -1108,7 +1304,7 @@ async function main() {
             ['(name not collected)', '—', 'directory', 'write', '1'],
         ]);
         assert.equal(await page.locator('#calls').innerText(), '1');
-        assert.equal(await page.locator('#file-detail').innerText(), '5 target observations · Codex only');
+        assert.equal(await page.locator('#file-detail').innerText(), '5 target observations');
         assert.equal(await page.locator('#recent tr').count(), 6);
         assert.equal(await page.locator('#recent tr').filter({ hasText: 'success' }).count(), 1);
         assert.equal(await page.locator('#recent tr').filter({ hasText: 'other' }).count(), 5);

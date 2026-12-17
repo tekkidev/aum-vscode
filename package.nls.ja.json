@@ -31,5 +31,8 @@
   "timeFormat.option.0": "システム",
   "timeFormat.option.1": "12時間表示",
   "timeFormat.option.2": "24時間表示",
-  "workspaceTrust.description": "コーディングエージェントの設定とローカルアクティビティの収集には、このワークスペースを信頼してください。"
+  "workspaceTrust.description": "コーディングエージェントの設定とローカルアクティビティの収集には、このワークスペースを信頼してください。",
+  "setting.tableRowLimit": "アクティビティ表に表示する最大行数です。保持期間、集計、エクスポートには影響しません。",
+  "setting.cursorPort": "Cursor 受信ポート",
+  "defaultSource.option.4": "Cursor"
 }

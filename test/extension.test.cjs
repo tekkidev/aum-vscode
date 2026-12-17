@@ -25,7 +25,7 @@ function fixture(overrides = {}) {
     } };
     class Receiver {
         constructor(_adapter, _store, _token, _changed, failed) { this.store = _store; this.adapter = _adapter; this.token = _token; this.failed = failed; this.stopped = 0; receivers.push(this); }
-        async start(port) { if (overrides.listenError || (this.adapter.id === 'claude' && overrides.claudeListenError)) throw overrides.listenError || overrides.claudeListenError; this.endpoint = 'http://127.0.0.1:' + port; }
+        async start(port) { if (overrides.listenError || (this.adapter.id === 'claude' && overrides.claudeListenError) || (this.adapter.id === 'cursor' && overrides.cursorListenError)) throw overrides.listenError || overrides.claudeListenError || overrides.cursorListenError; this.endpoint = 'http://127.0.0.1:' + port; }
         async stop() { this.stopped++; this.endpoint = undefined; }
     }
     class Reader {
@@ -62,7 +62,7 @@ function fixture(overrides = {}) {
         }
         return exportModule.exports;
     };
-    const localRequire = name => name === './export-file' ? overrides.realExport ? realRequire(name) : loadExport() : name === './clock' ? { readSystemHourCycle: async () => 'h23' } : name === './claude-configuration' && overrides.claude ? { ...realRequire(name), ClaudeConfiguration: class { constructor() { return overrides.claude; } } } : name === './configuration' && overrides.coding ? { ...realRequire(name), CodexConfiguration: class { constructor() { return overrides.coding; } } } : name === './history' && overrides.history ? { LocalHistory: class { constructor() { return overrides.history; } } } : name === './assistant-reader' && overrides.assistant ? { AssistantReader: Reader } : name === './assistant-configuration' && overrides.assistant ? { AssistantConfiguration: AssistantSettings } : name === 'vscode' ? vscode : name === './receiver' ? { LocalReceiver: Receiver } :
+    const localRequire = name => name === './cursor-configuration' && overrides.cursor ? { ...realRequire(name), CursorConfiguration: class { constructor() { return overrides.cursor; } } } : name === './export-file' ? overrides.realExport ? realRequire(name) : loadExport() : name === './clock' ? { readSystemHourCycle: async () => 'h23' } : name === './claude-configuration' && overrides.claude ? { ...realRequire(name), ClaudeConfiguration: class { constructor() { return overrides.claude; } } } : name === './configuration' && overrides.coding ? { ...realRequire(name), CodexConfiguration: class { constructor() { return overrides.coding; } } } : name === './history' && overrides.history ? { LocalHistory: class { constructor() { return overrides.history; } } } : name === './assistant-reader' && overrides.assistant ? { AssistantReader: Reader } : name === './assistant-configuration' && overrides.assistant ? { AssistantConfiguration: AssistantSettings } : name === 'vscode' ? vscode : name === './receiver' ? { LocalReceiver: Receiver } :
         name === 'node:fs/promises' ? {
             readFile: async () => overrides.helperText || '// synthetic helper',
             lstat: async path => { if (!files.has(path)) throw failure('ENOENT'); return { isFile: () => true, dev: 1, ino: 1, size: files.get(path).length, mtimeMs: 0, ctimeMs: 0 }; },
@@ -384,7 +384,8 @@ test('settings apply safely and close on success; failed changes preserve the op
     const app = fixture();
     try {
         await app.run('settings'); assert.equal(app.last().settingsOpen, true);
-        await app.act('settings-apply', { ...defaults, theme: 'light', maxEvents: 1000 });
+        await app.act('settings-apply', { ...defaults, theme: 'light', maxEvents: 1000, tableRowLimit: 25 });
+        assert.equal(app.settings.get('tableRowLimit'), 25); assert.equal(app.last().preferences.tableRowLimit, 25);
         assert.equal(app.last().error, undefined); assert.equal(app.last().settingsOpen, false); assert.equal(app.last().preferences.theme, 'light');
         await app.run('settings'); await app.act('settings-apply', { ...defaults, retentionDays: 7 });
         assert.match(app.last().error, /workspace folder/); assert.equal(app.last().settingsOpen, true);
@@ -902,6 +903,87 @@ test('collection resumes after unrelated Codex changes while telemetry conflicts
             assert.equal(app.last().receiverRunning, !collectionConflict);
             if (collectionConflict) assert.match(app.last().error, /Resolve external configuration/);
             else assert.equal(app.last().error, undefined);
+        } finally { await app.close(); }
+    }
+});
+
+function cursorSettings(failed) {
+    let options; let managed = false;
+    return { async status() { return { options, managed, configured: managed, conflict: false }; },
+        async observationOptions() { return options; },
+        async apply(value) { if (failed) throw failed; options = value; managed = true; },
+        async restore() { options = undefined; managed = false; } };
+}
+const cursorOptions = { path: '/synthetic/cursor/hooks.json', files: true, fileNames: true, domains: true };
+
+test('Cursor setup and restoration leave other collectors and their target consent intact', async () => {
+    const app = fixture({ cursor: cursorSettings(), assistant: true, claude: claudeSettings() });
+    try {
+        await app.run('start'); await app.run('setup'); await app.act('setup-tab', { provider: 'cursor' });
+        assert.equal(app.last().cursorSetup.options.files, false);
+        await app.act('cursor-apply', cursorOptions);
+        assert.equal(app.last().cursorRunning, true); assert.equal(app.last().receiverRunning, true);
+        const cursor = app.receivers.find(r => r.adapter.id === 'cursor'), codex = app.receivers.find(r => r.adapter.id === 'codex');
+        assert.notEqual(cursor.token, codex.token); assert.notEqual(cursor.endpoint, codex.endpoint);
+        const targets = [{ id: '1'.repeat(24), adapter: 'codex', kind: 'file', filePath: '/synthetic/codex/file.ts', fileCategory: 'other', operation: 'read', timestamp: Date.now(), outcome: 'unknown' },
+            { id: '2'.repeat(24), adapter: 'cursor', kind: 'file', filePath: '/synthetic/cursor/file.ts', fileCategory: 'other', operation: 'read', timestamp: Date.now(), outcome: 'unknown' }];
+        cursor.store.add(targets); await app.act('cursor-restore');
+        assert.equal(app.last().cursorRunning, false); assert.equal(app.last().receiverRunning, true);
+        assert.equal(cursor.store.snapshot().find(e => e.adapter === 'codex').filePath, targets[0].filePath);
+        assert.equal(cursor.store.snapshot().find(e => e.adapter === 'cursor').filePath, undefined);
+        assert.equal(app.files.has('/synthetic/storage/cursor-receiver-4822.json'), false);
+    } finally { await app.close(); }
+});
+
+test('Cursor setup failures close its receiver and keep the existing Codex collector running', async () => {
+    for (const overrides of [{ cursor: cursorSettings(failure('EPERM')) }, { cursor: cursorSettings(), cursorListenError: failure('EADDRINUSE') }]) {
+        const app = fixture(overrides);
+        try {
+            await app.run('start'); await app.run('setup'); await app.act('setup-tab', { provider: 'cursor' }); await app.act('cursor-apply', cursorOptions);
+            assert.equal(app.last().cursorRunning, false); assert.equal(app.last().receiverRunning, true);
+            assert.ok(app.last().error); assert.ok(!JSON.stringify(app.states).includes('SYNTHETIC_PRIVATE_DATA'));
+            assert.ok(!app.last().enabledProviders.includes('cursor')); assert.equal(app.files.has('/synthetic/storage/cursor-receiver-4822.json'), false);
+        } finally { await app.close(); }
+    }
+});
+
+test('Cursor setup requires workspace trust before creating a credential or listener', async () => {
+    const app = fixture({ trusted: false, cursor: cursorSettings() });
+    try {
+        await app.run('setup'); await app.act('setup-tab', { provider: 'cursor' }); await app.act('cursor-apply', cursorOptions);
+        assert.match(app.last().error, /trusted workspace/); assert.equal(app.receivers.length, 0); assert.equal(app.vault.has('agent-usage-meter.cursor.receiver.token'), false);
+    } finally { await app.close(); }
+});
+
+
+test('activity window selection survives dashboard and extension recreation without changing settings', async () => {
+    const workspaceState = new Map();
+    const first = fixture({ workspaceState, preferences: { chartMinutes: 30 } });
+    try {
+        await first.run('open'); await first.act('chart-window', { minutes: 60 });
+        assert.equal(first.last().chartMinutes, 60);
+        assert.equal(workspaceState.get('agent-usage-meter.chartMinutes'), 60);
+        assert.equal(first.settings.get('chartMinutes'), 30);
+        for (const minutes of ['15', 0, 1440, 15.5, null]) await first.act('chart-window', { minutes });
+        assert.equal(workspaceState.get('agent-usage-meter.chartMinutes'), 60);
+    } finally { await first.close(); }
+    const reopened = fixture({ workspaceState, preferences: { chartMinutes: 15 } });
+    try {
+        await reopened.run('open'); await reopened.act('settings');
+        assert.equal(reopened.last().chartMinutes, 60);
+        assert.equal(reopened.last().preferences.chartMinutes, 15);
+        await reopened.act('chart-window', { minutes: 30 });
+        assert.equal(reopened.last().chartMinutes, 30);
+    } finally { await reopened.close(); }
+});
+
+test('invalid saved activity windows fall back to the configured default', async () => {
+    for (const minutes of ['60', 0, 1440, null]) {
+        const app = fixture({ workspaceState: new Map([['agent-usage-meter.chartMinutes', minutes]]), preferences: { chartMinutes: 30 } });
+        try {
+            await app.run('open'); await app.act('settings');
+            assert.equal(app.last().chartMinutes, undefined);
+            assert.equal(app.last().preferences.chartMinutes, 30);
         } finally { await app.close(); }
     }
 });

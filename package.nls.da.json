@@ -31,5 +31,8 @@
   "timeFormat.option.0": "System",
   "timeFormat.option.1": "12 timer",
   "timeFormat.option.2": "24 timer",
-  "workspaceTrust.description": "Hav tillid til dette arbejdsområde for at konfigurere kodeagenter og indsamle lokal aktivitet."
+  "workspaceTrust.description": "Hav tillid til dette arbejdsområde for at konfigurere kodeagenter og indsamle lokal aktivitet.",
+  "setting.tableRowLimit": "Maksimalt antal rækker i aktivitetstabeller. Ændrer ikke opbevaringstid, totaler eller eksporter.",
+  "setting.cursorPort": "Cursor-modtagerport",
+  "defaultSource.option.4": "Cursor"
 }

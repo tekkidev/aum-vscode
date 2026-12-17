@@ -31,5 +31,8 @@
   "timeFormat.option.0": "Systemowy",
   "timeFormat.option.1": "12-godzinny",
   "timeFormat.option.2": "24-godzinny",
-  "workspaceTrust.description": "Oznacz ten obszar roboczy jako zaufany, aby konfigurować agentów programistycznych i zbierać lokalną aktywność."
+  "workspaceTrust.description": "Oznacz ten obszar roboczy jako zaufany, aby konfigurować agentów programistycznych i zbierać lokalną aktywność.",
+  "setting.tableRowLimit": "Maksymalna liczba wierszy w tabelach aktywności. Nie zmienia przechowywania, podsumowań ani eksportów.",
+  "setting.cursorPort": "Port odbiornika Cursor",
+  "defaultSource.option.4": "Cursor"
 }

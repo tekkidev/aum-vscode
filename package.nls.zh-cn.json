@@ -31,5 +31,8 @@
   "timeFormat.option.0": "系统",
   "timeFormat.option.1": "12小时制",
   "timeFormat.option.2": "24小时制",
-  "workspaceTrust.description": "请信任此工作区，以配置编程代理并收集本地活动。"
+  "workspaceTrust.description": "请信任此工作区，以配置编程代理并收集本地活动。",
+  "setting.tableRowLimit": "活动表格显示的最大行数。不影响保留期限、汇总或导出。",
+  "setting.cursorPort": "Cursor 接收端口",
+  "defaultSource.option.4": "Cursor"
 }

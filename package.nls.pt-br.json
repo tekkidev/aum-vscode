@@ -31,5 +31,8 @@
   "timeFormat.option.0": "Sistema",
   "timeFormat.option.1": "12 horas",
   "timeFormat.option.2": "24 horas",
-  "workspaceTrust.description": "Confie neste espaço de trabalho para configurar agentes de programação e coletar atividade local."
+  "workspaceTrust.description": "Confie neste espaço de trabalho para configurar agentes de programação e coletar atividade local.",
+  "setting.tableRowLimit": "Máximo de linhas exibidas nas tabelas de atividade. Não altera a retenção, os totais nem as exportações.",
+  "setting.cursorPort": "Porta do receptor do Cursor",
+  "defaultSource.option.4": "Cursor"
 }

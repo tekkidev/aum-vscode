@@ -26,6 +26,13 @@ capture, remote usage analytics, error reports and feedback, and routes logs to
 its own authenticated receiver. Managed or project settings and the launch
 environment can override user settings; the extension does not bypass policy.
 
+Cursor setup preserves existing hooks in the selected `hooks.json`. Its helper
+sends allowlisted metadata to a separate authenticated loopback receiver. Prompts,
+tool output, transcripts and identities are discarded. Target paths and domains
+require Cursor-specific opt-in. Hooks do not change tool results or permissions.
+Input size and delivery time are bounded, and oversized or undeliverable events
+are skipped. Restoring previous settings removes AUM's hooks.
+
 Codex accepts authenticated OTLP/HTTP JSON logs and compaction metrics. Only
 compaction sums are decoded from metrics. Cumulative counters establish a baseline
 on start or resume so earlier activity is not added as new observations.

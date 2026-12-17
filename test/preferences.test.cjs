@@ -15,6 +15,20 @@ test('settings validate types, supported choices and safe bounds; invalid extern
     assert.deepEqual(readPreferences((key, fallback) => key === 'port' ? 'invalid' : fallback), defaults);
     assert.equal(readPreferences((key, fallback) => key === 'port' ? 4821 : fallback).port, 4821, 'Adding a receiver does not reset an existing port choice.');
 });
+test('table display limits are bounded, persisted and default safely for existing users', () => {
+    assert.equal(defaults.tableRowLimit, 100);
+    for (const tableRowLimit of [10, 25, 100, 125, 1000]) {
+        assert.equal(validatePreferences({ ...defaults, tableRowLimit }).tableRowLimit, tableRowLimit);
+        assert.equal(readPreferences((key, fallback) => key === 'tableRowLimit' ? tableRowLimit : fallback).tableRowLimit, tableRowLimit);
+    }
+    for (const tableRowLimit of [undefined, null, '100', 0, 9, 1001, 20000, 25.5, NaN, Infinity, -Infinity]) {
+        assert.throws(() => validatePreferences({ ...defaults, tableRowLimit }));
+        assert.equal(readPreferences((key, fallback) => key === 'tableRowLimit' ? tableRowLimit : fallback).tableRowLimit, 100);
+    }
+    const manifest = require('../package.json').contributes.configuration.properties['agent-usage-meter.tableRowLimit'];
+    const { tableRowLimits } = require('../out/table-limits');
+    assert.deepEqual([manifest.minimum, manifest.maximum, manifest.default], [tableRowLimits.min, tableRowLimits.max, tableRowLimits.default]);
+});
 test('all requested languages have complete matching catalogues, placeholders and native manifest strings', async () => {
     const files = fs.readdirSync(resolve(__dirname, '../media/locales')).filter(name => /^bundle\.l10n\..+\.json$/.test(name));
     assert.equal(files.length, 15); const base = JSON.parse(fs.readFileSync(resolve(__dirname, '../media/locales/bundle.l10n.json')));

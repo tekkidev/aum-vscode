@@ -31,5 +31,8 @@
   "timeFormat.option.0": "Systém",
   "timeFormat.option.1": "12hodinový",
   "timeFormat.option.2": "24hodinový",
-  "workspaceTrust.description": "Pro konfiguraci kódovacích agentů a shromažďování místní aktivity důvěřujte tomuto pracovnímu prostoru."
+  "workspaceTrust.description": "Pro konfiguraci kódovacích agentů a shromažďování místní aktivity důvěřujte tomuto pracovnímu prostoru.",
+  "setting.tableRowLimit": "Maximální počet řádků v tabulkách aktivity. Nemění uchovávání, souhrny ani exporty.",
+  "setting.cursorPort": "Port přijímače Cursor",
+  "defaultSource.option.4": "Cursor"
 }

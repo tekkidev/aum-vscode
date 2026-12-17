@@ -35,7 +35,7 @@
     const compact = value => value.toLocaleString(state.locale,  { notation: 'compact', maximumFractionDigits: 1 });
     const preferences = vscode.getState() || {};
     let state = { events: [], running: false, demo: false };
-    let setupRevision; let settingsWereOpen = false; let previousSettings; let draftRevision; let previousSetupTab;
+    let setupRevision; let settingsWereOpen = false; let previousSettings; let previousChartMinutes; let draftRevision; let previousSetupTab;
     let localStarted; let targetFocus;
     function updateActiveTimer() {
         const start = Number(state.activeSince) || localStarted;
@@ -49,17 +49,18 @@
     function updateSetupStatuses() {
         const notice = byId('notice');
         const inline = !notice.hidden && state.noticeProvider === state.setupTab;
-        const slots = { codex: 'setup-status', copilot: 'assistant-status', claude: 'claude-setup-status' };
+        const slots = { codex: 'setup-status', copilot: 'assistant-status', claude: 'claude-setup-status', cursor: 'cursor-setup-status' };
         const slot = inline ? slots[state.setupTab] : undefined;
         const destination = byId(slot ? slot + '-notice' : 'notification-home');
         if (notice.parentElement !== destination) destination.append(notice);
         for (const [provider, id, saved, conflictText, emptyText] of [
             ['codex', 'setup-status', state.setup, 'Configuration changed outside Agent Usage Meter. Reconcile those edits before updating or restoring.', 'No setup is saved for this integration. Apply the options to configure it.'],
             ['copilot', 'assistant-status', state.assistantSetup, 'Settings changed outside Agent Usage Meter. Reconcile those edits before applying or restoring.', state.assistantSetup?.supported.length === 0 ? 'This editor does not provide supported local export settings. Update the editor and its GitHub Copilot integration.' : 'Review the mode, then apply local monitoring settings.'],
+            ['cursor', 'cursor-setup-status', state.cursorSetup, 'External edits detected. Reconcile the settings file before applying or restoring.', 'Apply and start to configure this integration.'],
             ['claude', 'claude-setup-status', state.claudeSetup, 'External edits detected. Reconcile the settings file before applying or restoring.', 'Apply and start to configure this integration.']
         ]) {
             byId(id).hidden = inline && state.setupTab === provider;
-            const applied = provider === 'claude' ? saved?.configured : saved?.managed;
+            const applied = ['claude', 'cursor'].includes(provider) ? saved?.configured : saved?.managed;
             setupStatus(id, saved?.conflict ? conflictText : (saved?.needsUpdate ? 'Apply changes to update this integration.' : applied ? 'Settings applied' : emptyText), applied && !saved?.needsUpdate && !saved?.conflict, saved?.conflict);
         }
     }
@@ -110,10 +111,10 @@
     let session = typeof preferences.session === 'string' ? preferences.session : '';
     byId('query').value = typeof preferences.query === 'string' ? preferences.query.slice(0, 160) : '';
     const requestOutcome = event => event.outcome === 'error' || event.httpStatus >= 400 ? 'error' : event.outcome === 'success' || (event.httpStatus >= 200 && event.httpStatus < 300) ? 'success' : 'unknown';
-    const providerName = value => ({ codex: 'Codex', copilot: 'Copilot', claude: 'Claude Code' })[value] || '—';
-    const providerRunning = value => value === 'codex' ? !!state.receiverRunning : value === 'claude' ? !!state.claudeRunning : !!state.assistantRunning;
-    const fileWarningsAvailable = () => source === 'codex' || (source === 'all' && (state.receiverRunning ||
-        state.events.some(event => event.adapter === 'codex') || !state.events.some(event => providers.includes(event.adapter) && event.adapter !== 'codex')));
+    const providerName = value => ({ codex: 'Codex', copilot: 'Copilot', claude: 'Claude Code', cursor: 'Cursor' })[value] || '—';
+    const providerRunning = value => value === 'codex' ? !!state.receiverRunning : value === 'claude' ? !!state.claudeRunning : value === 'cursor' ? !!state.cursorRunning : !!state.assistantRunning;
+    const fileWarningsAvailable = () => ['codex', 'cursor'].includes(source) || (source === 'all' && (state.receiverRunning || state.cursorRunning ||
+        state.events.some(event => ['codex', 'cursor'].includes(event.adapter)) || !state.events.some(event => providers.includes(event.adapter) && !['codex', 'cursor'].includes(event.adapter))));
     const sessionKey = event => event.session ? JSON.stringify([event.adapter, event.session]) : '';
     const latencyText = value => value === undefined ? '—' : value >= 3600000 ? format(value / 3600000) + ' h' : value >= 60000 ? format(value / 60000) + ' min' : value >= 1000 ? format(value / 1000) + ' s' : format(value) + ' ms';
     const metricText = (key, value) => value === undefined ? '—' : key === 'latency' ? latencyText(value) : key === 'success' ? format(value) + '%' : compact(value);
@@ -122,6 +123,13 @@
         const tr = document.createElement('tr');
         for (const value of values) { const td = document.createElement('td'); td.textContent = value; tr.append(td); }
         return tr;
+    }
+    function tokenMeasurement(event) {
+        if (event?.kind !== 'model' || event.inputTokens === undefined && event.outputTokens === undefined) return;
+        const input = event.inputTokens === undefined ? '—' : compact(event.inputTokens);
+        const output = event.outputTokens === undefined ? '—' : compact(event.outputTokens);
+        return { text: input + ' / ' + output, label: t('{0} input · {1} output', input, output),
+            detail: t('Input tokens') + ': ' + format(event.inputTokens) + ' · ' + t('Output tokens') + ': ' + format(event.outputTokens) };
     }
     function pathCell(cell, event, actions = false) {
         const container = document.createElement('span'); container.className = 'target-path';
@@ -167,7 +175,7 @@
         if (state.running) localStarted ??= Date.now(); else localStarted = undefined;
         updateActiveTimer();
         const receivers = [];
-        for (const [provider, running, endpoint] of [['codex', state.receiverRunning, state.endpoint], ['claude', state.claudeRunning, state.claudeEndpoint]]) {
+        for (const [provider, running, endpoint] of [['codex', state.receiverRunning, state.endpoint], ['claude', state.claudeRunning, state.claudeEndpoint], ['cursor', state.cursorRunning, state.cursorEndpoint]]) {
             if (!running || typeof endpoint !== 'string') continue;
             try {
                 const url = new URL(endpoint);
@@ -176,7 +184,11 @@
             } catch { /* Only running loopback receivers have an address to display. */ }
         }
         byId('footer-receivers').replaceChildren(...receivers.map(receiver => {
-            const label = document.createElement('span'); label.textContent = '· ' + receiver.address; return label;
+            const label = byId('footer-receiver-template').content.firstElementChild.cloneNode(true);
+            label.querySelector('.receiver-address').textContent = receiver.address;
+            label.title = t('Receives {0} activity locally', providerName(receiver.provider));
+            label.setAttribute('aria-label', label.title + ': ' + receiver.address);
+            return label;
         }));
         byId('footer-receivers').hidden = receivers.length === 0;
         byId('live-receiver-addresses').replaceChildren(...receivers.map(receiver => {
@@ -198,7 +210,10 @@
         const settings = state.preferences;
         if (settings) {
             document.body.dataset.colorTheme = settings.theme || 'system';
-            if (previousSettings && previousSettings.chartMinutes !== settings.chartMinutes || !previousSettings && !preferences.chartMinutes) { chartMinutes = settings.chartMinutes; byId('chart-window').value = String(chartMinutes); }
+            if ([15, 30, 60].includes(state.chartMinutes)) {
+                if (state.chartMinutes !== previousChartMinutes) chartMinutes = state.chartMinutes;
+            } else if (previousSettings && previousSettings.chartMinutes !== settings.chartMinutes || !previousSettings && !preferences.chartMinutes) chartMinutes = settings.chartMinutes;
+            previousChartMinutes = state.chartMinutes; byId('chart-window').value = String(chartMinutes);
             if (previousSettings && previousSettings.defaultSource !== settings.defaultSource || !previousSettings && !preferences.source) { source = settings.defaultSource; byId('source').value = source; session = ''; }
             if (state.settingsOpen && (!settingsWereOpen || resetDraft)) for (const [key, value] of Object.entries(settings)) { const field = byId('setting-' + key); if (field) field.value = String(value); }
             if (!state.settingsOpen) byId('setting-exportFormat').value = settings.exportFormat || 'json';
@@ -221,6 +236,20 @@
         byId('setup-panel').hidden = state.setupTab !== 'codex';
         byId('assistant-panel').hidden = state.setupTab !== 'copilot';
         byId('claude-panel').hidden = state.setupTab !== 'claude';
+        byId('cursor-panel').hidden = state.setupTab !== 'cursor';
+        const cursor = state.cursorSetup;
+        byId('cursor-restore').disabled = !!state.busy || !cursor?.managed || cursor.conflict;
+        if (cursor && (byId('cursor-panel').dataset.revision !== String(cursor.revision) || resetDraft)) {
+            byId('cursor-config-path').value = cursor.options.path;
+            byId('cursor-files').checked = cursor.options.files;
+            byId('cursor-file-names').checked = cursor.options.fileNames;
+            byId('cursor-domain-names').checked = cursor.options.domains;
+            byId('cursor-panel').dataset.revision = String(cursor.revision);
+        }
+        byId('cursor-config-path').disabled = !!state.busy;
+        byId('cursor-files').disabled = !!state.busy;
+        byId('cursor-file-names').disabled = !!state.busy || !byId('cursor-files').checked;
+        byId('cursor-domain-names').disabled = !!state.busy || !byId('cursor-files').checked;
         const claude = state.claudeSetup;
         byId('claude-restore').disabled = !!state.busy || !claude?.managed || claude.conflict;
         byId('claude-config-path').disabled = !!state.busy;
@@ -235,8 +264,8 @@
             tab.setAttribute('aria-selected', String(active)); tab.tabIndex = active ? 0 : -1; tab.disabled = !!state.busy;
             byId('provider-status-' + selected).textContent = t(running ? 'Collecting' : state.enabledProviders?.includes(selected) ? 'Paused' : 'Stopped');
             tab.dataset.running = String(running);
-            const saved = { codex: state.setup, copilot: state.assistantSetup, claude: state.claudeSetup }[selected];
-            const prefix = { codex: 'setup', copilot: 'assistant', claude: 'claude' }[selected];
+            const saved = { codex: state.setup, copilot: state.assistantSetup, claude: state.claudeSetup, cursor: state.cursorSetup }[selected];
+            const prefix = { codex: 'setup', copilot: 'assistant', claude: 'claude', cursor: 'cursor' }[selected];
             byId(prefix + '-restore').hidden = !saved?.managed;
         }
         if (setup) {
@@ -254,9 +283,9 @@
             byId('setup-restore').disabled = !!state.busy || !setup.managed || setup.conflict;
         } else { setupRevision = undefined; }
         updateTargetOptions();
-        if (targetFocus && state.setupTab === 'codex' && !state.busy && setup) {
+        if (targetFocus && ['codex', 'cursor'].includes(state.setupTab) && !state.busy && (state.setupTab === 'cursor' ? state.cursorSetup : setup)) {
             const field = byId(targetFocus); targetFocus = undefined;
-            const focus = field.disabled ? document.querySelector('[name=observation][value=files]') : field;
+            const focus = field.disabled ? state.setupTab === 'cursor' ? byId('cursor-files') : document.querySelector('[name=observation][value=files]') : field;
             focus.focus({ preventScroll: true });
             focus.scrollIntoView({ block: 'center' });
         }
@@ -282,7 +311,7 @@
         document.querySelector('[data-action=check-hook]').disabled = !!state.busy;
         updateHookPending();
         const sourceEvents = state.events.filter(event => providers.includes(event.adapter) && (source === 'all' || event.adapter === source));
-        byId('request-panels').hidden = source === 'copilot'; byId('targets').closest('section').hidden = source === 'copilot';
+        byId('request-panels').hidden = ['copilot', 'cursor'].includes(source); byId('targets').closest('section').hidden = source === 'copilot';
         const sessions = [...new Map(sourceEvents.filter(event => event.session).map(event => [sessionKey(event), providerName(event.adapter) + ' · ' + event.session.slice(0, 12)])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
         const all = document.createElement('option'); all.value = ''; all.textContent = t('All sessions');
         byId('session').replaceChildren(all, ...sessions.map(([key, label]) => { const option = document.createElement('option'); option.value = key; option.textContent = label; return option; }));
@@ -290,6 +319,7 @@
         const query = byId('query').value.toLowerCase().trim();
         const events = sourceEvents.filter(event => (!session || sessionKey(event) === session) &&
             (!query || `${event.tool || ''} ${event.model || ''} ${event.filePath || ''} ${event.domain || ''}`.toLowerCase().includes(query)));
+        const rowLimit = AgentUsageMeterActivity.tableRowLimit(state.preferences?.tableRowLimit);
         const tools = events.filter(event => event.kind === 'tool');
         const files = events.filter(event => event.kind === 'file');
         const summary = AgentUsageMeterActivity.usageSummary(events, source);
@@ -308,7 +338,7 @@
         byId('metric-warnings').classList.toggle('metric-warning', summary.warnings > 0);
         set('latency-detail', (summary.samples ? t(summary.samples === 1 ? '{0} measured call' : '{0} measured calls', summary.samples.toLocaleString(state.locale)) : t('No latency samples')) + (slow ? ' · ' + t('Above {0}', latencyText(threshold)) : ''));
         byId('latency-detail').title = threshold ? 'Warning above ' + latencyText(threshold) + ' (agent-usage-meter.latencyWarningMs)' : 'Latency warning disabled';
-        set('file-detail', summary.warnings === undefined ? 'Not reported by this source' : t('{0} target observations', summary.targets.toLocaleString(state.locale)) + (source === 'all' ? ' · ' + t('Codex only') : ''));
+        set('file-detail', summary.warnings === undefined ? 'Not reported by this source' : t('{0} target observations', summary.targets.toLocaleString(state.locale)));
         renderSplits(events);
         const diagnostics = renderDiagnostics(events);
         const groups = new Map();
@@ -318,10 +348,14 @@
             group.calls++; if (event.outcome === 'error') group.errors++; if (event.outcome === 'unknown') group.unknown++;
             if (event.durationMs !== undefined) { group.duration += event.durationMs; group.samples++; } groups.set(name, group);
         }
-        byId('tools').replaceChildren(...[...groups].sort((a, b) => b[1].calls - a[1].calls).slice(0, 100).map(([name, g]) => {
+        const toolColumns = [[3, tools.some(event => event.outcome === 'unknown')],
+            [7, tools.some(event => event.toolInputBytes !== undefined)], [8, tools.some(event => event.toolOutputBytes !== undefined)]];
+        for (const [index, visible] of toolColumns) byId('tools').closest('table').tHead.rows[0].cells[index].hidden = !visible;
+        byId('tools').replaceChildren(...[...groups].sort((a, b) => b[1].calls - a[1].calls).slice(0, rowLimit).map(([name, g]) => {
             const average = g.samples ? format(g.duration / g.samples) + ' ms' : '—';
             const details = diagnostics.tools.find(group => group.tool === (name === '(unspecified)' ? '' : name));
             const toolRow = row([name, format(g.calls), format(g.errors), format(g.unknown), average, latencyText(details?.latency.median), latencyText(details?.latency.p95), format(details?.inputBytes), format(details?.outputBytes)]);
+            for (const [index, visible] of toolColumns) toolRow.cells[index].hidden = !visible;
             for (const [index, samples] of [[7, details?.inputSamples], [8, details?.outputSamples]]) {
                 const cell = toolRow.cells[index]; cell.title = t('{0} of {1} calls', format(samples || 0), format(g.calls)); cell.setAttribute('aria-label', cell.textContent + ' · ' + cell.title); cell.tabIndex = 0;
             }
@@ -331,10 +365,13 @@
             latency.setAttribute('aria-label', latency.title); latency.tabIndex = 0;
             return toolRow;
         }));
-        byId('empty').hidden = groups.size > 0; renderPie(groups); renderSparks(events); renderTraces();
-        byId('models').replaceChildren(...diagnostics.models.sort((a, b) => b.responses - a.responses).slice(0, 100).map(detail => {
+        byId('empty').hidden = groups.size > 0; renderPie(groups); renderSparks(events);
+        byId('models').replaceChildren(...diagnostics.models.sort((a, b) => b.responses - a.responses).slice(0, rowLimit).map(detail => {
             const cached = format(detail.cacheReadTokens);
-            const modelRow = row([providerName(detail.adapter), detail.model || '(unspecified)', t('{0} of {1} responses', format(detail.measuredResponses), format(detail.responses)), format(detail.inputTokens), format(detail.outputTokens), format(detail.reasoningTokens), latencyText(detail.firstToken.median) + ' / ' + latencyText(detail.firstToken.p95), cached, percentage(detail.cacheRatio), format(detail.cacheWriteTokens), money(detail.costUsdMicros)]);
+            const modelRow = row([providerName(detail.adapter), detail.model || '(unspecified)', t('{0} of {1}', format(detail.measuredResponses), format(detail.responses)), format(detail.inputTokens), format(detail.outputTokens), format(detail.reasoningTokens), latencyText(detail.firstToken.median) + ' / ' + latencyText(detail.firstToken.p95), cached, percentage(detail.cacheRatio), format(detail.cacheWriteTokens), money(detail.costUsdMicros)]);
+            const measured = modelRow.cells[2];
+            measured.title = t('{0} of {1} responses', format(detail.measuredResponses), format(detail.responses));
+            measured.setAttribute('aria-label', measured.title); measured.tabIndex = 0;
             const cachedCell = modelRow.cells[7];
             cachedCell.title = t('Cached input') + ': ' + cached + ' · ' + (detail.cacheSamples ? t(detail.cacheSamples === 1 ? '{0} measured response' : '{0} measured responses', format(detail.cacheSamples)) : t('No measured responses'));
             cachedCell.setAttribute('aria-label', cachedCell.title); cachedCell.tabIndex = 0;
@@ -370,7 +407,7 @@
             group[event.decision === 'approved' || event.decision === 'denied' ? event.decision : 'unknown']++;
             approvals.set(name, group);
         }
-        byId('approvals').replaceChildren(...[...approvals].slice(0, 100).map(([name, g]) => row([name, format(g.approved), format(g.denied), format(g.unknown)])));
+        byId('approvals').replaceChildren(...[...approvals].slice(0, rowLimit).map(([name, g]) => row([name, format(g.approved), format(g.denied), format(g.unknown)])));
         set('approval-approved', format(decisions.filter(event => event.decision === 'approved').length));
         set('approval-denied', format(decisions.filter(event => event.decision === 'denied').length));
         set('approval-unknown', format(decisions.filter(event => event.decision !== 'approved' && event.decision !== 'denied').length));
@@ -384,7 +421,7 @@
             const group = targets.get(key) || { target, folder, type, operation, event, count: 0, warning: false };
             group.count++; group.warning ||= event.fileCategory === 'sensitive-pattern'; targets.set(key, group);
         }
-        byId('targets').replaceChildren(...[...targets.values()].sort((a, b) => b.count - a.count).slice(0, 100)
+        byId('targets').replaceChildren(...[...targets.values()].sort((a, b) => b.count - a.count).slice(0, rowLimit)
             .map(g => {
                 const tr = row([g.target, '—', t(g.type), t(g.operation), format(g.count)]);
                 if (g.event.filePath) {
@@ -396,7 +433,8 @@
                 }
                 if (g.warning) {
                     tr.className = 'observation-row caution';
-                    const badge = document.createElement('span'); badge.className = 'event-status caution'; badge.textContent = t('sensitive-pattern');
+                    const badge = byId('target-warning-template').content.firstElementChild.cloneNode(true);
+                    badge.title = t('Matches a sensitive-path pattern'); badge.setAttribute('aria-label', badge.title);
                     (tr.cells[0].querySelector('.target-path') || tr.cells[0]).append(badge);
                 }
                 return tr;
@@ -408,7 +446,7 @@
             const group = domains.get(key) || { domain: event.domain, session: event.session, adapter: event.adapter, count: 0, last: event.timestamp };
             group.count++; group.last = Math.max(group.last, event.timestamp); domains.set(key, group);
         }
-        byId('domains').replaceChildren(...[...domains.values()].sort((a, b) => b.last - a.last || a.domain.localeCompare(b.domain) || (a.session || '').localeCompare(b.session || '')).slice(0, 100).map(group => {
+        byId('domains').replaceChildren(...[...domains.values()].sort((a, b) => b.last - a.last || a.domain.localeCompare(b.domain) || (a.session || '').localeCompare(b.session || '')).slice(0, rowLimit).map(group => {
             const seen = new Date(group.last).toLocaleDateString(state.locale, { month: 'short', day: 'numeric' }) + ' ' + formatTime(group.last);
             const item = row([group.domain, group.session?.slice(0, 12) || '—', seen, format(group.count)]);
             item.cells[1].title = providerName(group.adapter) + ' · ' + (group.session || '—');
@@ -416,20 +454,29 @@
             return item;
         }));
         const tones = new Map([['success', 'positive'], ['approved', 'approved'], ['error', 'negative'], ['denied', 'negative'], ['sensitive-pattern', 'caution'], ['other', 'category'], ['unknown', 'neutral']]);
-        byId('recent').replaceChildren(...events.filter(event => event.kind !== 'compaction' || event.compactionCount > 0).slice(-100).reverse().map(event => {
+        const focusedObservation = document.activeElement?.matches('#recent tr') ? document.activeElement.dataset.observationId : undefined;
+        const showTokens = events.some(event => tokenMeasurement(event));
+        byId('recent-tokens-header').hidden = !showTokens;
+        byId('recent').replaceChildren(...events.filter(event => event.kind !== 'compaction' || event.compactionCount > 0).slice(-rowLimit).reverse().map(event => {
+            const tokens = tokenMeasurement(event);
             const status = event.fileCategory || event.decision || (event.kind === 'api' ? requestOutcome(event) : event.outcome) || 'unknown';
             const tr = row([
                 formatTime(event.timestamp), providerName(event.adapter), t(event.kind), event.tool || event.model || '—', status,
+                tokens?.text || '—',
                 event.filePath || event.domain || (event.httpStatus !== undefined ? 'HTTP ' + event.httpStatus + (event.attempt !== undefined ? ' · attempt ' + event.attempt : '') : '—'),
                 event.session?.slice(0, 12) || '—',
             ]);
+            tr.dataset.observationId = event.id;
+            const tokenCell = tr.cells[5]; tokenCell.hidden = !showTokens;
+            if (tokens) { tokenCell.title = tokens.detail; tokenCell.setAttribute('aria-label', tokens.detail); tokenCell.tabIndex = 0; }
             const tone = tones.get(status) || 'neutral'; tr.className = 'observation-row ' + tone;
             const badge = document.createElement('span'); badge.className = 'event-status ' + tone; badge.textContent = t(status);
             tr.cells[4].replaceChildren(badge);
-            if (event.filePath) pathCell(tr.cells[5], event);
+            if (event.filePath) pathCell(tr.cells[6], event);
             return tr;
         }));
-        renderChart(events); fitPaths(); updateCopyFeedback();
+        if (focusedObservation) { const row = [...byId('recent').rows].find(row => row.dataset.observationId === focusedObservation); if (row) { row.tabIndex = -1; row.focus({ preventScroll: true }); } }
+        renderTraces(); renderChart(events); fitPaths(); updateCopyFeedback();
     }
     const percentage = value => value === undefined ? '—' : format(value) + '%';
     const money = value => value === undefined ? '—' : new Intl.NumberFormat(state.locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value / 1e6);
@@ -658,8 +705,11 @@
         }
     }
     function renderTraces() {
+        const focusedSpan = byId('traces').contains(document.activeElement) ? document.activeElement.dataset.spanId : undefined;
         const spans = Array.isArray(state.spans) ? state.spans : [];
         byId('traces').closest('article').hidden = !['all', 'copilot'].includes(source) || (source === 'all' && !spans.length);
+        const observations = new Map(state.events.filter(event => event.adapter === 'copilot').map(event => [event.id, event]));
+        const recentRows = new Map([...byId('recent').rows].map(row => [row.dataset.observationId, row]));
         const groups = new Map();
         for (const span of spans) { const group = groups.get(span.trace) || []; group.push(span); groups.set(span.trace, group); }
         const open = new Set([...byId('traces').querySelectorAll('details[open]')].map(node => node.dataset.trace));
@@ -675,7 +725,18 @@
             while (queue.length && shown < 100) {
                 const { span, depth } = queue.shift(); if (seen.has(span.id)) continue; seen.add(span.id); shown++;
                 const line = document.createElement('div'); line.className = 'span-row';
-                const name = document.createElement('span'); name.textContent = span.name + (span.parent && !ids.has(span.parent) ? ' (parent not received)' : ''); name.style.paddingInlineStart = Math.min(depth, 8) * 12 + 'px'; name.title = span.outcome + ' · service ' + span.service.slice(0, 8);
+                const observationId = 'copilot:' + span.id, observation = observations.get(observationId), recentRow = recentRows.get(observationId);
+                const name = document.createElement('span'); name.className = 'span-label'; name.style.paddingInlineStart = Math.min(depth, 8) * 12 + 'px';
+                const label = document.createElement(recentRow ? 'button' : 'span'); label.className = 'span-name';
+                label.textContent = span.name + (span.parent && !ids.has(span.parent) ? ' (parent not received)' : '');
+                label.title = span.outcome + ' · service ' + span.service.slice(0, 8);
+                if (recentRow) {
+                    label.type = 'button'; label.dataset.spanId = span.id; label.title = t('Recent observations'); label.setAttribute('aria-label', span.name + ' · ' + t('Recent observations'));
+                    label.addEventListener('click', () => { recentRow.tabIndex = -1; recentRow.focus({ preventScroll: true }); recentRow.scrollIntoView({ block: 'center' }); });
+                }
+                name.append(label);
+                const tokens = tokenMeasurement(observation);
+                if (tokens) { const measured = document.createElement('span'); measured.className = 'span-tokens'; measured.textContent = tokens.label; measured.title = tokens.detail; measured.setAttribute('aria-label', tokens.detail); name.append(measured); }
                 const track = document.createElement('div'); track.className = 'span-track'; const bar = document.createElement('span'); bar.className = 'span-bar ' + span.outcome;
                 bar.style.marginInlineStart = Math.max(0, (span.start - start) / Math.max(1, end - start) * 100) + '%'; bar.style.width = Math.max(.5, (span.end - span.start) / Math.max(1, end - start) * 100) + '%';
                 track.append(bar); const duration = document.createElement('span'); duration.textContent = format(span.end - span.start) + ' ms'; line.append(name, track, duration); details.append(line);
@@ -688,6 +749,7 @@
             details.addEventListener('toggle', () => { if (details.open && details.children.length === 1) populate(); });
             return details;
         }));
+        if (focusedSpan) [...byId('traces').querySelectorAll('button[data-span-id]')].find(button => button.dataset.spanId === focusedSpan)?.focus({ preventScroll: true });
         if (!groups.size) { const text = document.createElement('p'); text.textContent = t('No exported spans received'); byId('traces').append(text); }
 
     }
@@ -696,8 +758,13 @@
         const buckets = AgentUsageMeterActivity.activityBuckets(events, chartMinutes);
         const extrema = AgentUsageMeterActivity.activityExtrema(buckets);
         for (const key of ['calls', 'input', 'output']) {
-            set('activity-' + key + '-max', t('Max: {0}', format(extrema[key].max)));
-            set('activity-' + key + '-recent', t('Recent: {0}', format(extrema[key].recent)));
+            for (const [reading, label] of [['max', 'Max: {0}'], ['recent', 'Recent: {0}']]) {
+                const element = byId('activity-' + key + '-' + reading);
+                const value = format(extrema[key][reading]);
+                element.querySelector('.activity-stat-value').textContent = value;
+                element.title = t(label, value);
+                element.setAttribute('aria-label', element.title);
+            }
         }
         const svg = byId('chart');
         const width = Math.max(280, Math.round(svg.getBoundingClientRect().width));
@@ -818,18 +885,20 @@
     document.querySelectorAll('[name=observation]').forEach(input => input.addEventListener('change', updateTargetOptions));
     byId('query').addEventListener('input', () => { save(); render(); });
     byId('session').addEventListener('change', () => { session = byId('session').value; save(); render(); });
-    const settingValues = () => Object.fromEntries(['theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'exportFormat'].map(key => [key, ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
+    const cursorValues = () => ({ path: byId('cursor-config-path').value, files: byId('cursor-files').checked, fileNames: byId('cursor-files').checked && byId('cursor-file-names').checked, domains: byId('cursor-files').checked && byId('cursor-domain-names').checked });
+    byId('cursor-files').addEventListener('change', () => { byId('cursor-file-names').disabled = !byId('cursor-files').checked; byId('cursor-domain-names').disabled = !byId('cursor-files').checked; });
+    const settingValues = () => Object.fromEntries(['theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'tableRowLimit', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'cursorPort', 'exportFormat'].map(key => [key, ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
     const setupValues = () => { const files = document.querySelector('[name=observation]:checked').value === 'files'; return { path: byId('config-path').value, disableAnalytics: byId('disable-analytics').checked, disableFeedback: byId('disable-feedback').checked, files, fileNames: files && byId('file-names').checked, domains: files && byId('domain-names').checked }; };
     function hasDraft(panel) {
-        const current = panel === 'settings' ? settingValues() : panel === 'codex' ? setupValues() : panel === 'claude' ? { path: byId('claude-config-path').value } : byId('assistant-mode').value;
-        const baseline = panel === 'settings' ? state.preferences : panel === 'codex' ? state.setup?.baseline || state.setup?.options : panel === 'claude' ? state.claudeSetup?.baseline || state.claudeSetup?.options : state.assistantSetup?.mode;
+        const current = panel === 'cursor' ? cursorValues() : panel === 'settings' ? settingValues() : panel === 'codex' ? setupValues() : panel === 'claude' ? { path: byId('claude-config-path').value } : byId('assistant-mode').value;
+        const baseline = panel === 'cursor' ? state.cursorSetup?.baseline || state.cursorSetup?.options : panel === 'settings' ? state.preferences : panel === 'codex' ? state.setup?.baseline || state.setup?.options : panel === 'claude' ? state.claudeSetup?.baseline || state.claudeSetup?.options : state.assistantSetup?.mode;
         const dirty = baseline !== undefined && (typeof current === 'string' ? current !== baseline : Object.keys(current).some(key => current[key] !== (['fileNames', 'domains'].includes(key) ? baseline[key] === true : baseline[key])));
         return dirty;
     }
     function updateProviderActions() {
         for (const selected of providers) {
-            const saved = { codex: state.setup, copilot: state.assistantSetup, claude: state.claudeSetup }[selected];
-            const prefix = { codex: 'setup', copilot: 'assistant', claude: 'claude' }[selected];
+            const saved = { codex: state.setup, copilot: state.assistantSetup, claude: state.claudeSetup, cursor: state.cursorSetup }[selected];
+            const prefix = { codex: 'setup', copilot: 'assistant', claude: 'claude', cursor: 'cursor' }[selected];
             const button = byId(prefix + '-apply'); const running = providerRunning(selected);
             const configured = !!saved?.managed && saved.configured !== false;
             const applying = !configured || saved.needsUpdate || hasDraft(selected);
@@ -848,13 +917,13 @@
         vscode.postMessage({ type: 'draft', panel, dirty: hasDraft(panel) });
         updateProviderActions();
     }
-    for (const [id, panel] of [['settings-panel', 'settings'], ['setup-panel', 'codex'], ['assistant-panel', 'copilot'], ['claude-panel', 'claude']]) {
+    for (const [id, panel] of [['settings-panel', 'settings'], ['setup-panel', 'codex'], ['assistant-panel', 'copilot'], ['claude-panel', 'claude'], ['cursor-panel', 'cursor']]) {
         for (const event of ['input', 'change']) byId(id).addEventListener(event, () => reportDraft(panel));
     }
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
-        if (button.dataset.targetFocus) targetFocus = button.dataset.targetFocus;
+        if (button.dataset.targetFocus) { const cursor = source === 'cursor'; targetFocus = (cursor ? 'cursor-' : '') + button.dataset.targetFocus; button.dataset.provider = cursor ? 'cursor' : 'codex'; }
         if (state.settingsOpen) reportDraft('settings'); else if (state.setupTab) reportDraft(state.setupTab);
-        const options = button.dataset.action === 'setup-tab' ? { provider: button.dataset.provider } : button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: { path: byId('claude-config-path').value }, mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? { path: byId('claude-config-path').value } : undefined;
+        const options = button.dataset.action === 'setup-tab' ? { provider: button.dataset.provider } : button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: { path: byId('claude-config-path').value }, cursor: cursorValues(), mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['cursor-apply', 'cursor-browse'].includes(button.dataset.action) ? cursorValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? { path: byId('claude-config-path').value } : undefined;
         vscode.postMessage({ type: 'action', action: button.dataset.action, options });
     }));
     let escapeClose;
@@ -888,7 +957,7 @@
         state = event.data; localizeStatic(); render();
     });
     byId('source').addEventListener('change', () => { source = byId('source').value; session = ''; save(); render(); });
-    byId('chart-window').addEventListener('change', () => { chartMinutes = Number(byId('chart-window').value); save(); renderChart(); });
+    byId('chart-window').addEventListener('change', () => { chartMinutes = Number(byId('chart-window').value); save(); renderChart(); vscode.postMessage({ type: 'action', action: 'chart-window', options: { minutes: chartMinutes } }); });
     document.querySelectorAll('button[data-series]').forEach(button => button.addEventListener('click', () => {
         series[button.dataset.series] = !series[button.dataset.series]; save(); renderChart();
     }));

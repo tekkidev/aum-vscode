@@ -5,8 +5,8 @@
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/tekkidev/aum-vscode/codeql.yaml?branch=main&label=CodeQL&style=flat)](https://github.com/tekkidev/aum-vscode/actions/workflows/codeql.yaml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue?style=flat)](https://github.com/tekkidev/aum-vscode/blob/main/LICENSE)
 
-Agent Usage Meter brings activity from OpenAI Codex, GitHub Copilot and Claude Code
-into one VS Code dashboard. See which tools they use, compare reported token usage
+Agent Usage Meter brings activity from OpenAI Codex, GitHub Copilot, Claude Code
+and Cursor into one dashboard. See which tools they use, compare reported token usage
 and latency, or follow activity from a single session.
 
 ![Agent Usage Meter dashboard with activity chart and tool usage](https://raw.githubusercontent.com/tekkidev/aum-vscode/main/media/screenshots/dashboard.png)
@@ -18,13 +18,13 @@ and latency, or follow activity from a single session.
 - Compare cache trends, request sizes, first-token timing, reasoning-token counts
   and reported cost estimates.
 - Inspect reported API requests, compactions, approval decisions and session traces.
-- Optionally observe explicit Codex file targets and URL domains.
+- Optionally observe explicit Codex and Cursor file targets and URL domains.
 - Keep local SQLite history and export JSON, CSV or SQLite.
 
 ## Quick start
 
 Requires VS Code 1.100 or later and a supported coding-agent integration.
-The optional Codex target hook also needs Node.js 20+ on your PATH.
+Cursor monitoring and the optional Codex target hook also need Node.js 20+ on your PATH.
 
 1. Install **Agent Usage Meter** from the
    [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=vadikus.agent-usage-meter),
@@ -51,6 +51,12 @@ the affected client. Do this before uninstalling.
 
 For Codex file and domain observations, enable the optional hook in **Agent setup**.
 Choose which details you want to keep, then review and trust the hook in [Codex's `/hooks` interface](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks).
+
+For Cursor, choose **Cursor** in **Agent setup** and apply its user-level hooks.
+Start a new Cursor chat. Tool calls, timing, sessions and compaction triggers are
+collected locally. These hooks do not provide billed tokens or cost measurements.
+AUM can receive their events while running in VS Code or Cursor. See the
+[Cursor setup guide](https://aum.vadim.dev/integrations/cursor/) for details.
 
 ## History and privacy
 
@@ -87,7 +93,8 @@ cover bundled dependencies and artwork.
 
 Visual Studio Code and VS Code are trademarks of Microsoft Corporation. Other
 product names and trademarks belong to their respective owners. This independent
-project is not affiliated with or endorsed by OpenAI, GitHub, Microsoft or Anthropic.
+project is not affiliated with or endorsed by the providers of the products or
+registries named here.
 
 Provided as is, without warranty. See the [MIT License](https://github.com/tekkidev/aum-vscode/blob/main/LICENSE) for the full terms.
 

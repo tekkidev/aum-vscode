@@ -11,7 +11,7 @@ test('package discovery allows runtime assets and excludes unrelated files witho
     const root = resolve(__dirname, '..'), directory = await mkdtemp(join(tmpdir(), 'aum-package-'));
     try {
         for (const name of ['package.json', '.vscodeignore']) await copyFile(join(root, name), join(directory, name));
-        const runtime = ['dist/extension.cjs', 'media/dashboard.js', 'media/screenshots/dashboard.png'];
+        const runtime = ['dist/extension.cjs', 'dist/cursor-hook.cjs', 'media/dashboard.js', 'media/screenshots/dashboard.png'];
         const unrelated = ['notes.txt', 'src/example.ts', 'dist/debug.txt', 'media/screenshots/extra.png'];
         for (const name of [...runtime, ...unrelated]) {
             await mkdir(join(directory, name, '..'), { recursive: true });

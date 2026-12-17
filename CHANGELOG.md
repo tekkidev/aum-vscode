@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.4
+
+### Added
+
+- Local Cursor agent monitoring through hooks, with optional target observations.
+- Configurable row limits for dashboard activity tables.
+- Request-token details in recent observations and Copilot traces.
+
+### Changed
+
+- Settings are grouped into General, Limits and Monitoring.
+- The selected activity time window is remembered between dashboard visits.
+
+### Fixed
+
+- Prevent oversized dashboard icons during startup.
+
 ## 0.1.3
 
 ### Changed

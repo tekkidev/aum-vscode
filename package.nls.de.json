@@ -31,5 +31,8 @@
   "timeFormat.option.0": "System",
   "timeFormat.option.1": "12 Stunden",
   "timeFormat.option.2": "24 Stunden",
-  "workspaceTrust.description": "Vertrauen Sie diesem Arbeitsbereich, um Coding-Agenten zu konfigurieren und lokale Aktivitäten zu erfassen."
+  "workspaceTrust.description": "Vertrauen Sie diesem Arbeitsbereich, um Coding-Agenten zu konfigurieren und lokale Aktivitäten zu erfassen.",
+  "setting.tableRowLimit": "Maximale Zeilenzahl in Aktivitätstabellen. Ändert weder Aufbewahrung noch Summen oder Exporte.",
+  "setting.cursorPort": "Cursor-Empfängerport",
+  "defaultSource.option.4": "Cursor"
 }
