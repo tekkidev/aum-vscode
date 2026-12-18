@@ -5,8 +5,17 @@ name: Release extension
 on:
   workflow_dispatch:
     inputs:
+      registry:
+        description: Publication destination
+        type: choice
+        required: true
+        default: marketplace
+        options:
+          - marketplace
+          - openvsx
+          - both
       dry_run:
-        description: Build and test without publishing to Marketplace
+        description: Build and test without publishing
         type: boolean
         required: true
         default: true
@@ -15,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: marketplace-${{ github.repository }}
+  group: release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -31,6 +40,7 @@ jobs:
     needs: build
     if: >-
       !inputs.dry_run &&
+      (inputs.registry == 'marketplace' || inputs.registry == 'both') &&
       github.repository == 'tekkidev/aum-vscode' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
@@ -64,3 +74,42 @@ jobs:
         run: node scripts/verify-vsix.cjs "$RUNNER_TEMP/marketplace/agent-usage-meter.vsix"
       - name: Publish tested VSIX with Trusted Publishing
         run: npx --no-install vsce publish --oidc --packagePath "$RUNNER_TEMP/marketplace/agent-usage-meter.vsix"
+
+  publish_openvsx:
+    needs: build
+    if: >-
+      !inputs.dry_run &&
+      (inputs.registry == 'openvsx' || inputs.registry == 'both') &&
+      github.repository == 'tekkidev/aum-vscode' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: openvsx
+      url: https://open-vsx.org/extension/vadikus/agent-usage-meter
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install pinned publishing tools
+        run: npm ci --ignore-scripts --no-fund
+      - name: Download this run's tested VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-usage-meter-vsix
+          path: ${{ runner.temp }}/openvsx
+      - name: Verify packaged identity and contents
+        run: node scripts/verify-vsix.cjs "$RUNNER_TEMP/openvsx/agent-usage-meter.vsix"
+      - name: Publish tested VSIX with Trusted Publishing
+        run: npx --no-install ovsx --registryUrl https://open-vsx.org publish --trusted-publishing "$RUNNER_TEMP/openvsx/agent-usage-meter.vsix"

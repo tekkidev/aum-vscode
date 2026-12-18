@@ -91,10 +91,11 @@ explains the build and local VSIX installation.
 [Third-party notices](https://github.com/tekkidev/aum-vscode/blob/main/ThirdPartyNotices.md)
 cover bundled dependencies and artwork.
 
-Visual Studio Code and VS Code are trademarks of Microsoft Corporation. Other
-product names and trademarks belong to their respective owners. This independent
-project is not affiliated with or endorsed by the providers of the products or
-registries named here.
+Visual Studio Code and VS Code are trademarks of Microsoft Corporation.
+Open VSX is a trademark of Eclipse Foundation AISBL. Other product names and
+trademarks belong to their respective owners. This independent project is not
+affiliated with or endorsed by the providers of the products or registries named
+here.
 
 Provided as is, without warranty. See the [MIT License](https://github.com/tekkidev/aum-vscode/blob/main/LICENSE) for the full terms.
 
