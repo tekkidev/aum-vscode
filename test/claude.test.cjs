@@ -90,7 +90,9 @@ test('Claude setup preserves unrelated settings, routes only local logs and rest
 }));
 test('Claude setup rejects external edits, symlinks, oversized files and inaccessible secret storage without overwriting settings', async () => fixture(async ({ path, dir, config }) => {
     await config.apply({ path }, 'http://127.0.0.1:4821', token);
-    await fs.appendFile(path, '\n '); assert.equal((await config.status()).conflict, true);
+    await fs.appendFile(path, '\n '); assert.equal((await config.status()).conflict, false);
+    const edited = JSON.parse(await fs.readFile(path, 'utf8')); edited.env.OTEL_LOG_USER_PROMPTS = '1'; await fs.writeFile(path, JSON.stringify(edited));
+    assert.equal((await config.status()).conflict, true);
     await assert.rejects(config.restore(), /outside/); await assert.rejects(config.apply({ path }, 'http://127.0.0.1:4821', token), /outside/);
     await fs.unlink(path); const target = join(dir, 'target.json'); await fs.writeFile(target, '{}'); await fs.symlink(target, path);
     await assert.rejects(config.apply({ path }, 'http://127.0.0.1:4821', token), /Symbolic-link/); assert.equal(await fs.readFile(target, 'utf8'), '{}');

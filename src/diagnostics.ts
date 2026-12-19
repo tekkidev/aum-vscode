@@ -10,14 +10,14 @@ function distribution(values: number[]) {
     const median = sorted.length ? sorted.length % 2 ? sorted[middle] : (sorted[middle - 1]! + sorted[middle]!) / 2 : undefined;
     return { samples: sorted.length, median, p95: rank(.95), max: sorted.at(-1) };
 }
-function sum(values: number[]): number | undefined {
+export function sumCounts(values: number[]): number | undefined {
     if (!values.length) return;
     const total = values.reduce((a, b) => a + b, 0);
     return Number.isSafeInteger(total) ? total : undefined;
 }
 function cacheReadSummary(events: readonly ActivityEvent[]) {
     const reads = events.filter(e => e.inputTokens !== undefined && e.cachedTokens !== undefined && e.cachedTokens <= e.inputTokens);
-    const input = sum(reads.map(e => e.inputTokens!)), cached = sum(reads.map(e => e.cachedTokens!));
+    const input = sumCounts(reads.map(e => e.inputTokens!)), cached = sumCounts(reads.map(e => e.cachedTokens!));
     return { cacheSamples: reads.length, cacheInputTokens: input, cacheReadTokens: cached,
         cacheRatio: input !== undefined && input > 0 && cached !== undefined ? 100 * cached / input : undefined };
 }
@@ -28,16 +28,16 @@ function modelSummary(events: readonly ActivityEvent[]) {
     const cache = cacheReadSummary(events);
     const reasoning = events.filter(e => e.reasoningTokens !== undefined && (e.outputTokens === undefined || e.reasoningTokens! <= e.outputTokens));
     const paired = reasoning.filter(e => e.outputTokens !== undefined);
-    const reasoningOutput = sum(paired.map(e => e.outputTokens!));
-    const reasoningPart = sum(paired.map(e => e.reasoningTokens!));
+    const reasoningOutput = sumCounts(paired.map(e => e.outputTokens!));
+    const reasoningPart = sumCounts(paired.map(e => e.reasoningTokens!));
     const costs = events.filter(e => e.costUsdMicros !== undefined);
-    return { responses: events.length, measuredResponses: complete.length, inputTokens: sum(complete.map(e => e.inputTokens!)), outputTokens: sum(complete.map(e => e.outputTokens!)), reasoningTokens: sum(reasoning.map(e => e.reasoningTokens!)), reasoningSamples: reasoning.length,
+    return { responses: events.length, measuredResponses: complete.length, inputTokens: sumCounts(complete.map(e => e.inputTokens!)), outputTokens: sumCounts(complete.map(e => e.outputTokens!)), reasoningTokens: sumCounts(reasoning.map(e => e.reasoningTokens!)), reasoningSamples: reasoning.length,
         reasoningShare: reasoningOutput !== undefined && reasoningOutput > 0 && reasoningPart !== undefined ? 100 * reasoningPart / reasoningOutput : undefined,
         reasoningShareSamples: paired.length, firstToken: distribution(events.filter(e => e.firstTokenMs !== undefined).map(e => e.firstTokenMs!)), input: distribution(input.map(e => e.inputTokens!)),
         ...cache,
-        cacheWriteTokens: sum(writes.map(e => e.cacheWriteTokens!)),
+        cacheWriteTokens: sumCounts(writes.map(e => e.cacheWriteTokens!)),
         cacheWriteSamples: writes.length, costSamples: costs.length,
-        costUsdMicros: sum(costs.map(e => e.costUsdMicros!)) };
+        costUsdMicros: sumCounts(costs.map(e => e.costUsdMicros!)) };
 }
 
 /** Weighted cache-read percentages in at most 24 intervals, with explicit gaps. */
@@ -90,14 +90,14 @@ export function usageDiagnostics(events: readonly ActivityEvent[]) {
             const inputs = group.filter(e => e.toolInputBytes !== undefined), outputs = group.filter(e => e.toolOutputBytes !== undefined);
             return { tool, latency: distribution(group.filter(e => e.durationMs !== undefined).map(e => e.durationMs!)),
                 inputSamples: inputs.length, outputSamples: outputs.length,
-                inputBytes: sum(inputs.map(e => e.toolInputBytes!)),
-                outputBytes: sum(outputs.map(e => e.toolOutputBytes!)) };
+                inputBytes: sumCounts(inputs.map(e => e.toolInputBytes!)),
+                outputBytes: sumCounts(outputs.map(e => e.toolOutputBytes!)) };
         }),
         requestLatency: distribution(requestDurations.filter(e => e.durationMs !== undefined).map(e => e.durationMs!)),
         toolLatency: distribution(events.filter(e => e.kind === 'tool' && e.durationMs !== undefined).map(e => e.durationMs!)),
         cacheTimeline: cacheTimeline(models),
-        compactionOutcomes: (['success', 'error', 'unknown'] as const).map(outcome => ({ outcome, count: reported.filter(e => e.outcome === outcome).reduce((total, e) => total + e.compactionCount!, 0) })),
-        compactionCount: reported.length ? reported.reduce((sum, e) => sum + e.compactionCount!, 0) : undefined,
+        compactionOutcomes: (['success', 'error', 'unknown'] as const).map(outcome => ({ outcome, count: sumCounts([0, ...reported.filter(e => e.outcome === outcome).map(e => e.compactionCount!)]) })),
+        compactionCount: sumCounts(reported.map(e => e.compactionCount!)),
         compactions: compactions.filter(e => (e.compactionCount ?? 0) > 0).sort((a, b) => b.timestamp - a.timestamp).slice(0, 50).map(event => {
             // Counter reports are intervals. Only individual events can be paired with session responses.
             const matching = event.session && (event.compactionType === 'auto' || event.compactionType === 'manual') ? sessions.get(JSON.stringify([event.adapter, event.session])) ?? [] : [];

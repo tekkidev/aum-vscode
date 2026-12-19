@@ -13,7 +13,7 @@ The workflow publishes the verified VSIX to the selected registries.
 Publishing uses OIDC with separate `marketplace` and `openvsx` environments.
 Restrict both environments to `main` and register the workflow identity with each
 registry before publishing. See the official
-[Marketplace](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)
+[Visual Studio Marketplace](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)
 and [Open VSX](https://github.com/eclipse-openvsx/openvsx/wiki/Trusted-Publishing)
 Trusted Publishing guides.
 

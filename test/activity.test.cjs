@@ -76,3 +76,13 @@ test('combined summaries weight samples and preserve provider identity and unava
     assert.deepEqual(expired.calls, { max: 0, recent: 0 }); assert.equal(expired.input.max, undefined); assert.equal(expired.output.max, undefined);
     assert.deepEqual(activityExtrema([]).calls, { max: 0, recent: 0 });
 });
+
+test('oversized aggregate token counts remain unknown instead of becoming imprecise totals', () => {
+    const now = Date.now();
+    const events = Array.from({ length: 10000 }, (_, i) => ({ id: String(i), adapter: 'codex', kind: 'model', timestamp: now, outcome: 'success', inputTokens: 1e12, outputTokens: 1e12 }));
+    const { usageSummary, activityExtrema } = require('../out/activity');
+    assert.equal(usageSummary(events).tokens, undefined);
+    const buckets = activityBuckets(events, 15, now);
+    assert.equal(activityExtrema(buckets).input.recent, undefined);
+    assert.equal(activityExtrema(buckets).output.recent, undefined);
+});

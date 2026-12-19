@@ -408,11 +408,11 @@ test('approval-only changes are compatible with hash-only backups from earlier i
     }
 });
 
-test('approval metadata never hides unrelated setting, inline hook or hook-command edits', async () => fixture(async (path, hookPath, manager) => {
+test('approval metadata never hides invalid syntax, managed privacy, inline hook or hook-command edits', async () => fixture(async (path, hookPath, manager) => {
     await writeFile(path, 'model="synthetic"\n');
     await manager.apply({ ...defaults(path), files: true }, endpoint, token, command);
     const saved = await readFile(path, 'utf8');
-    for (const extra of ['\n[invalid\n', '\n[analytics]\nenabled=true\n', '\n[hooks]\nenabled=false\n', '\nmodel="different"\n']) {
+    for (const extra of ['\n[invalid\n', '\n[analytics]\nenabled=true\n', '\n[hooks]\nenabled=false\n']) {
         const altered = saved + extra + '\n' + approval('/synthetic/hooks.json:post_tool_use:0:0');
         await writeFile(path, altered);
         assert.equal((await manager.status(path, command)).conflict, true);
@@ -486,23 +486,22 @@ test('relative-name consent from older setup does not silently enable full paths
 });
 
 
-test('collection tolerates unrelated Codex edits while setup and restoration preserve them', async () => fixture(async (path, hookPath, manager) => {
+test('collection, updates and restoration preserve unrelated Codex edits', async () => fixture(async (path, hookPath, manager) => {
     await writeFile(path, 'model="synthetic"\n');
     await manager.apply({ ...defaults(path), files: true }, endpoint, token, command);
-    const applied = await readFile(path, 'utf8');
+    const applied = await readFile(path, 'utf8'); const hookText = await readFile(hookPath, 'utf8');
     const changed = applied.replace('model="synthetic"', 'model="synthetic-other"') + '\n' + approval('/synthetic/hooks.json:post_tool_use:0:0');
     await writeFile(path, changed);
     const status = await manager.status(path, command);
-    assert.equal(status.conflict, true);
-    assert.equal(status.collectionConflict, false);
-    await assert.rejects(manager.apply({ ...defaults(path), files: true }, endpoint, token, command), /outside/);
-    await assert.rejects(manager.restore(), /cancelled/);
-    assert.equal(await readFile(path, 'utf8'), changed);
+    assert.equal(status.conflict, false); assert.equal(status.collectionConflict, false);
     for (const altered of [changed.replace(token, 'b'.repeat(64)), changed.replace('log_user_prompt = false', 'log_user_prompt = true'), changed + '\n[invalid\n']) {
-        await writeFile(path, altered);
-        assert.equal((await manager.status(path, command)).collectionConflict, true);
+        await writeFile(path, altered); assert.equal((await manager.status(path, command)).collectionConflict, true);
+        await assert.rejects(manager.apply({ ...defaults(path), files: true }, endpoint, token, command), /outside/);
+        await assert.rejects(manager.restore(), /cancelled/); assert.equal(await readFile(path, 'utf8'), altered);
     }
-    await writeFile(path, changed);
-    await writeFile(hookPath, '{"hooks":{}}\n');
+    await writeFile(path, changed); await writeFile(hookPath, '{"hooks":{}}\n');
     assert.equal((await manager.status(path, command)).collectionConflict, true);
+    await writeFile(hookPath, hookText); await manager.apply({ ...defaults(path), files: true }, endpoint, token, command);
+    await manager.restore(); assert.equal(decode(await readFile(path, 'utf8')).model, 'synthetic-other');
+    assert.equal(decode(await readFile(path, 'utf8')).otel?.exporter, undefined);
 }));

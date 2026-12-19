@@ -1,0 +1,285 @@
+{
+  "v0.1.1": {
+    "codex": {
+      "backup": {
+        "version": 1,
+        "configurationRevision": 2,
+        "options": {
+          "path": "/synthetic/user/codex/config.toml",
+          "disableAnalytics": true,
+          "disableFeedback": true,
+          "files": true,
+          "fileNames": true,
+          "domains": true
+        },
+        "files": [
+          {
+            "path": "/synthetic/user/codex/config.toml",
+            "original": "model=\"synthetic\"\n# Preserve this comment.\n",
+            "accepted": [
+              "018fbc516626554c2ff1ffd456a8d4758a451239786a3a0dfbaea089d3a78f36",
+              "465adab4329acaf0b602a2984ebe5e27ae4892f4fb87d2b17285d90f4c25fbb9"
+            ],
+            "applied": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+          },
+          {
+            "path": "/synthetic/user/codex/hooks.json",
+            "original": null,
+            "accepted": [
+              "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+              "3caddae6c783cf2be304139cc1fdfc9e96aff82ecd9029630c3e45b1a10b8ae5"
+            ],
+            "applied": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/codex/config.toml",
+          "text": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+        },
+        {
+          "path": "/synthetic/user/codex/hooks.json",
+          "text": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    },
+    "claude": {
+      "backup": {
+        "version": 1,
+        "path": "/synthetic/user/claude/settings.json",
+        "original": "{\"permissions\":{\"deny\":[\"Read(.env)\"]},\"env\":{\"CUSTOM\":\"preserve\"}}",
+        "accepted": [
+          "9c49589601d14063e60bae95046038fc716bb3b8959f2abd609b3c90c2f25a68",
+          "5f257d0142e4666da7255e12a2408504d4e5c56f93b52c065efb499f30717ae0"
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/claude/settings.json",
+          "text": "{\n  \"permissions\": {\n    \"deny\": [\n      \"Read(.env)\"\n    ]\n  },\n  \"env\": {\n    \"CUSTOM\": \"preserve\",\n    \"CLAUDE_CODE_ENABLE_TELEMETRY\": \"1\",\n    \"OTEL_LOGS_EXPORTER\": \"otlp\",\n    \"OTEL_METRICS_EXPORTER\": \"none\",\n    \"OTEL_TRACES_EXPORTER\": \"none\",\n    \"OTEL_EXPORTER_OTLP_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_ENDPOINT\": \"http://127.0.0.1:4821\",\n    \"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT\": \"http://127.0.0.1:4821/v1/logs\",\n    \"OTEL_EXPORTER_OTLP_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_LOGS_HEADERS\": \"Authorization=Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"OTEL_EXPORTER_OTLP_METRICS_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_TRACES_HEADERS\": \"\",\n    \"OTEL_LOG_USER_PROMPTS\": \"0\",\n    \"OTEL_LOG_ASSISTANT_RESPONSES\": \"0\",\n    \"OTEL_LOG_TOOL_DETAILS\": \"0\",\n    \"OTEL_LOG_TOOL_CONTENT\": \"0\",\n    \"OTEL_LOG_MANAGED_SETTINGS\": \"0\",\n    \"OTEL_LOG_RAW_API_BODIES\": \"\",\n    \"OTEL_RESOURCE_INCLUDE_HOST\": \"0\",\n    \"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"ENABLE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"BETA_TRACING_ENDPOINT\": \"\",\n    \"DISABLE_TELEMETRY\": \"1\",\n    \"DISABLE_ERROR_REPORTING\": \"1\",\n    \"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY\": \"1\",\n    \"DISABLE_FEEDBACK_COMMAND\": \"1\"\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    }
+  },
+  "v0.1.2": {
+    "codex": {
+      "backup": {
+        "version": 1,
+        "configurationRevision": 3,
+        "options": {
+          "path": "/synthetic/user/codex/config.toml",
+          "disableAnalytics": true,
+          "disableFeedback": true,
+          "files": true,
+          "fileNames": true,
+          "domains": true
+        },
+        "files": [
+          {
+            "path": "/synthetic/user/codex/config.toml",
+            "original": "model=\"synthetic\"\n# Preserve this comment.\n",
+            "accepted": [
+              "018fbc516626554c2ff1ffd456a8d4758a451239786a3a0dfbaea089d3a78f36",
+              "465adab4329acaf0b602a2984ebe5e27ae4892f4fb87d2b17285d90f4c25fbb9"
+            ],
+            "applied": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+          },
+          {
+            "path": "/synthetic/user/codex/hooks.json",
+            "original": null,
+            "accepted": [
+              "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+              "3caddae6c783cf2be304139cc1fdfc9e96aff82ecd9029630c3e45b1a10b8ae5"
+            ],
+            "applied": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/codex/config.toml",
+          "text": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+        },
+        {
+          "path": "/synthetic/user/codex/hooks.json",
+          "text": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    },
+    "claude": {
+      "backup": {
+        "version": 1,
+        "path": "/synthetic/user/claude/settings.json",
+        "original": "{\"permissions\":{\"deny\":[\"Read(.env)\"]},\"env\":{\"CUSTOM\":\"preserve\"}}",
+        "accepted": [
+          "9c49589601d14063e60bae95046038fc716bb3b8959f2abd609b3c90c2f25a68",
+          "5f257d0142e4666da7255e12a2408504d4e5c56f93b52c065efb499f30717ae0"
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/claude/settings.json",
+          "text": "{\n  \"permissions\": {\n    \"deny\": [\n      \"Read(.env)\"\n    ]\n  },\n  \"env\": {\n    \"CUSTOM\": \"preserve\",\n    \"CLAUDE_CODE_ENABLE_TELEMETRY\": \"1\",\n    \"OTEL_LOGS_EXPORTER\": \"otlp\",\n    \"OTEL_METRICS_EXPORTER\": \"none\",\n    \"OTEL_TRACES_EXPORTER\": \"none\",\n    \"OTEL_EXPORTER_OTLP_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_ENDPOINT\": \"http://127.0.0.1:4821\",\n    \"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT\": \"http://127.0.0.1:4821/v1/logs\",\n    \"OTEL_EXPORTER_OTLP_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_LOGS_HEADERS\": \"Authorization=Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"OTEL_EXPORTER_OTLP_METRICS_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_TRACES_HEADERS\": \"\",\n    \"OTEL_LOG_USER_PROMPTS\": \"0\",\n    \"OTEL_LOG_ASSISTANT_RESPONSES\": \"0\",\n    \"OTEL_LOG_TOOL_DETAILS\": \"0\",\n    \"OTEL_LOG_TOOL_CONTENT\": \"0\",\n    \"OTEL_LOG_MANAGED_SETTINGS\": \"0\",\n    \"OTEL_LOG_RAW_API_BODIES\": \"\",\n    \"OTEL_RESOURCE_INCLUDE_HOST\": \"0\",\n    \"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"ENABLE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"BETA_TRACING_ENDPOINT\": \"\",\n    \"DISABLE_TELEMETRY\": \"1\",\n    \"DISABLE_ERROR_REPORTING\": \"1\",\n    \"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY\": \"1\",\n    \"DISABLE_FEEDBACK_COMMAND\": \"1\"\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    }
+  },
+  "v0.1.3": {
+    "codex": {
+      "backup": {
+        "version": 1,
+        "configurationRevision": 3,
+        "options": {
+          "path": "/synthetic/user/codex/config.toml",
+          "disableAnalytics": true,
+          "disableFeedback": true,
+          "files": true,
+          "fileNames": true,
+          "domains": true
+        },
+        "files": [
+          {
+            "path": "/synthetic/user/codex/config.toml",
+            "original": "model=\"synthetic\"\n# Preserve this comment.\n",
+            "accepted": [
+              "018fbc516626554c2ff1ffd456a8d4758a451239786a3a0dfbaea089d3a78f36",
+              "465adab4329acaf0b602a2984ebe5e27ae4892f4fb87d2b17285d90f4c25fbb9"
+            ],
+            "applied": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+          },
+          {
+            "path": "/synthetic/user/codex/hooks.json",
+            "original": null,
+            "accepted": [
+              "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+              "3caddae6c783cf2be304139cc1fdfc9e96aff82ecd9029630c3e45b1a10b8ae5"
+            ],
+            "applied": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/codex/config.toml",
+          "text": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+        },
+        {
+          "path": "/synthetic/user/codex/hooks.json",
+          "text": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    },
+    "claude": {
+      "backup": {
+        "version": 1,
+        "path": "/synthetic/user/claude/settings.json",
+        "original": "{\"permissions\":{\"deny\":[\"Read(.env)\"]},\"env\":{\"CUSTOM\":\"preserve\"}}",
+        "accepted": [
+          "9c49589601d14063e60bae95046038fc716bb3b8959f2abd609b3c90c2f25a68",
+          "5f257d0142e4666da7255e12a2408504d4e5c56f93b52c065efb499f30717ae0"
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/claude/settings.json",
+          "text": "{\n  \"permissions\": {\n    \"deny\": [\n      \"Read(.env)\"\n    ]\n  },\n  \"env\": {\n    \"CUSTOM\": \"preserve\",\n    \"CLAUDE_CODE_ENABLE_TELEMETRY\": \"1\",\n    \"OTEL_LOGS_EXPORTER\": \"otlp\",\n    \"OTEL_METRICS_EXPORTER\": \"none\",\n    \"OTEL_TRACES_EXPORTER\": \"none\",\n    \"OTEL_EXPORTER_OTLP_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_ENDPOINT\": \"http://127.0.0.1:4821\",\n    \"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT\": \"http://127.0.0.1:4821/v1/logs\",\n    \"OTEL_EXPORTER_OTLP_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_LOGS_HEADERS\": \"Authorization=Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"OTEL_EXPORTER_OTLP_METRICS_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_TRACES_HEADERS\": \"\",\n    \"OTEL_LOG_USER_PROMPTS\": \"0\",\n    \"OTEL_LOG_ASSISTANT_RESPONSES\": \"0\",\n    \"OTEL_LOG_TOOL_DETAILS\": \"0\",\n    \"OTEL_LOG_TOOL_CONTENT\": \"0\",\n    \"OTEL_LOG_MANAGED_SETTINGS\": \"0\",\n    \"OTEL_LOG_RAW_API_BODIES\": \"\",\n    \"OTEL_RESOURCE_INCLUDE_HOST\": \"0\",\n    \"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"ENABLE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"BETA_TRACING_ENDPOINT\": \"\",\n    \"DISABLE_TELEMETRY\": \"1\",\n    \"DISABLE_ERROR_REPORTING\": \"1\",\n    \"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY\": \"1\",\n    \"DISABLE_FEEDBACK_COMMAND\": \"1\"\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    }
+  },
+  "v0.1.4": {
+    "codex": {
+      "backup": {
+        "version": 1,
+        "configurationRevision": 3,
+        "options": {
+          "path": "/synthetic/user/codex/config.toml",
+          "disableAnalytics": true,
+          "disableFeedback": true,
+          "files": true,
+          "fileNames": true,
+          "domains": true
+        },
+        "files": [
+          {
+            "path": "/synthetic/user/codex/config.toml",
+            "original": "model=\"synthetic\"\n# Preserve this comment.\n",
+            "accepted": [
+              "018fbc516626554c2ff1ffd456a8d4758a451239786a3a0dfbaea089d3a78f36",
+              "465adab4329acaf0b602a2984ebe5e27ae4892f4fb87d2b17285d90f4c25fbb9"
+            ],
+            "applied": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+          },
+          {
+            "path": "/synthetic/user/codex/hooks.json",
+            "original": null,
+            "accepted": [
+              "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+              "3caddae6c783cf2be304139cc1fdfc9e96aff82ecd9029630c3e45b1a10b8ae5"
+            ],
+            "applied": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/codex/config.toml",
+          "text": "model=\"synthetic\"\n# Preserve this comment.\n\n[otel]\nexporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/logs\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\ntrace_exporter = \"none\"\nmetrics_exporter = { otlp-http = { endpoint = \"http://127.0.0.1:4819/v1/metrics\", protocol = \"json\", headers = { Authorization = \"Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" } } }\nlog_user_prompt = false\nlog_agent_responses = false\nlog_guardian_assessments = false\n\n[otel.tool_result]\nmax_bytes = 0\n\n[analytics]\nenabled = false\n\n[feedback]\nenabled = false\n"
+        },
+        {
+          "path": "/synthetic/user/codex/hooks.json",
+          "text": "{\n  \"description\": \"Agent Usage Meter: classify explicit tool targets for the local activity dashboard.\",\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n            \"timeout\": 2,\n            \"statusMessage\": \"Agent Usage Meter: classifying explicit tool targets locally\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/codex-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    },
+    "claude": {
+      "backup": {
+        "version": 1,
+        "path": "/synthetic/user/claude/settings.json",
+        "original": "{\"permissions\":{\"deny\":[\"Read(.env)\"]},\"env\":{\"CUSTOM\":\"preserve\"}}",
+        "accepted": [
+          "9c49589601d14063e60bae95046038fc716bb3b8959f2abd609b3c90c2f25a68",
+          "5f257d0142e4666da7255e12a2408504d4e5c56f93b52c065efb499f30717ae0"
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/claude/settings.json",
+          "text": "{\n  \"permissions\": {\n    \"deny\": [\n      \"Read(.env)\"\n    ]\n  },\n  \"env\": {\n    \"CUSTOM\": \"preserve\",\n    \"CLAUDE_CODE_ENABLE_TELEMETRY\": \"1\",\n    \"OTEL_LOGS_EXPORTER\": \"otlp\",\n    \"OTEL_METRICS_EXPORTER\": \"none\",\n    \"OTEL_TRACES_EXPORTER\": \"none\",\n    \"OTEL_EXPORTER_OTLP_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_ENDPOINT\": \"http://127.0.0.1:4821\",\n    \"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL\": \"http/json\",\n    \"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT\": \"http://127.0.0.1:4821/v1/logs\",\n    \"OTEL_EXPORTER_OTLP_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_LOGS_HEADERS\": \"Authorization=Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"OTEL_EXPORTER_OTLP_METRICS_HEADERS\": \"\",\n    \"OTEL_EXPORTER_OTLP_TRACES_HEADERS\": \"\",\n    \"OTEL_LOG_USER_PROMPTS\": \"0\",\n    \"OTEL_LOG_ASSISTANT_RESPONSES\": \"0\",\n    \"OTEL_LOG_TOOL_DETAILS\": \"0\",\n    \"OTEL_LOG_TOOL_CONTENT\": \"0\",\n    \"OTEL_LOG_MANAGED_SETTINGS\": \"0\",\n    \"OTEL_LOG_RAW_API_BODIES\": \"\",\n    \"OTEL_RESOURCE_INCLUDE_HOST\": \"0\",\n    \"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"ENABLE_ENHANCED_TELEMETRY_BETA\": \"0\",\n    \"BETA_TRACING_ENDPOINT\": \"\",\n    \"DISABLE_TELEMETRY\": \"1\",\n    \"DISABLE_ERROR_REPORTING\": \"1\",\n    \"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY\": \"1\",\n    \"DISABLE_FEEDBACK_COMMAND\": \"1\"\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    },
+    "cursor": {
+      "backup": {
+        "version": 1,
+        "options": {
+          "path": "/synthetic/user/cursor/hooks.json",
+          "files": true,
+          "fileNames": true,
+          "domains": true
+        },
+        "original": "{\"version\":1,\"hooks\":{\"stop\":[{\"command\":\"synthetic-existing-hook\"}]}}",
+        "accepted": [
+          "096517da85406a30a511184b890e09325bc156697fd88d5790fe1ff66be19103",
+          "f796cedffa9745ed893d29edcb92faff695f778cc1fcb3d7f1b2fbb82e3a6154"
+        ]
+      },
+      "files": [
+        {
+          "path": "/synthetic/user/cursor/hooks.json",
+          "text": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [\n      {\n        \"command\": \"synthetic-existing-hook\"\n      }\n    ],\n    \"sessionStart\": [\n      {\n        \"command\": \"node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n        \"timeout\": 2\n      }\n    ],\n    \"postToolUse\": [\n      {\n        \"command\": \"node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n        \"timeout\": 2\n      }\n    ],\n    \"postToolUseFailure\": [\n      {\n        \"command\": \"node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n        \"timeout\": 2\n      }\n    ],\n    \"preCompact\": [\n      {\n        \"command\": \"node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'\",\n        \"timeout\": 2\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "command": "node '/synthetic/storage/cursor-hook.cjs' --config '/synthetic/storage/receiver.json'"
+    }
+  }
+}
