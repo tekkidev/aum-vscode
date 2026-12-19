@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.5
+
+### Added
+
+- Live usage summary in the editor status bar.
+- Session comparisons, collection freshness and outcome filters.
+
+### Changed
+
+- Clearer setup guidance for GitHub Copilot and Claude Code.
+
+### Fixed
+
+- Preserve unrelated agent configuration edits when updating or restoring setup.
+- Prevent imprecise token totals for exceptionally large activity histories.
+
 ## 0.1.4
 
 ### Added

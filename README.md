@@ -1,9 +1,10 @@
 # Agent Usage Meter
 
 [![Install from Visual Studio Marketplace](https://img.shields.io/badge/VS%20Marketplace-Install-ed8a29?style=flat)](https://marketplace.visualstudio.com/items?itemName=vadikus.agent-usage-meter)
+[![Open VSX Version](https://img.shields.io/open-vsx/v/vadikus/agent-usage-meter?color=ac45e7&label=Open%20VSX)](https://open-vsx.org/extension/vadikus/agent-usage-meter)
 [![CI](https://img.shields.io/github/actions/workflow/status/tekkidev/aum-vscode/verify.yaml?branch=main&label=CI&style=flat)](https://github.com/tekkidev/aum-vscode/actions/workflows/verify.yaml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/tekkidev/aum-vscode/codeql.yaml?branch=main&label=CodeQL&style=flat)](https://github.com/tekkidev/aum-vscode/actions/workflows/codeql.yaml)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue?style=flat)](https://github.com/tekkidev/aum-vscode/blob/main/LICENSE)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue?style=flat&label=License)](https://github.com/tekkidev/aum-vscode/blob/main/LICENSE)
 
 Agent Usage Meter brings activity from OpenAI Codex, GitHub Copilot, Claude Code
 and Cursor into one dashboard. See which tools they use, compare reported token usage
@@ -19,6 +20,8 @@ and latency, or follow activity from a single session.
   and reported cost estimates.
 - Inspect reported API requests, compactions, approval decisions and session traces.
 - Optionally observe explicit Codex and Cursor file targets and URL domains.
+- See retained usage in the editor status bar.
+- Compare sessions, inspect collection freshness and filter activity by outcome.
 - Keep local SQLite history and export JSON, CSV or SQLite.
 
 ## Quick start
@@ -55,8 +58,13 @@ Choose which details you want to keep, then review and trust the hook in [Codex'
 For Cursor, choose **Cursor** in **Agent setup** and apply its user-level hooks.
 Start a new Cursor chat. Tool calls, timing, sessions and compaction triggers are
 collected locally. These hooks do not provide billed tokens or cost measurements.
-AUM can receive their events while running in VS Code or Cursor. See the
+Agent Usage Meter can receive their events while running in VS Code or Cursor. See the
 [Cursor setup guide](https://aum.vadim.dev/integrations/cursor/) for details.
+
+In **Cursor**, open Extensions and search for `vadikus.agent-usage-meter` in its
+Open VSX catalog. Or download the VSIX from
+[Open VSX](https://open-vsx.org/extension/vadikus/agent-usage-meter) and run
+**Extensions: Install from VSIX** in Cursor. Then follow Agent setup above.
 
 ## History and privacy
 

@@ -101,7 +101,7 @@ test('Cursor setup backs up and restores exact originals, including a previously
 test('Cursor external edits, concurrent setup, locked secrets and symlinks do not overwrite configuration', async () => temp(async directory => {
     const path = join(directory, 'hooks.json'); const secrets = vault(); const configuration = new CursorConfiguration(secrets, join(directory, 'storage'));
     const original = '{"version":1}'; await writeFile(path, original); await configuration.apply(options(path), command);
-    const edited = (await readFile(path, 'utf8')).replace('"version": 1', '"version": 1, "external": true'); await writeFile(path, edited);
+    const edited = (await readFile(path, 'utf8')).replace('"timeout": 2', '"timeout": 3'); await writeFile(path, edited);
     assert.equal((await configuration.status()).conflict, true); await assert.rejects(configuration.restore(), /outside/); await assert.rejects(configuration.apply(options(path), command), /outside/); assert.equal(await readFile(path, 'utf8'), edited);
     const locked = new CursorConfiguration({ ...vault(), get: async () => { throw Error('SYNTHETIC_PRIVATE'); } }, join(directory, 'storage'));
     await assert.rejects(locked.apply(options(path), command), /secret storage/); assert.equal(await readFile(path, 'utf8'), edited);

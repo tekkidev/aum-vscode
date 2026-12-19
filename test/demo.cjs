@@ -27,7 +27,9 @@ function screenshotEvents(now = Date.now()) {
     const tools = ['read_file', 'apply_patch', 'run_tests', 'search_workspace', 'list_files'];
     let seed = 37831;
     const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-    const contexts = [9000, 6000, 13000];
+    const contexts = [26000, 9000, 120000];
+    const growth = [7200, 2800, 7800];
+    let preCompactionTokens;
     for (let minute = 14; minute >= 0; minute--) {
         const calls = random() < .14 ? 0 : 6 + Math.floor(random() ** 1.4 * 43);
         for (let i = 0; i < calls; i++) {
@@ -37,10 +39,10 @@ function screenshotEvents(now = Date.now()) {
                 session: 'example-' + adapter, timestamp, toolInputBytes: adapter === 'claude' ? 120 + Math.floor(random() * 900) : undefined, toolOutputBytes: adapter === 'claude' ? 800 + Math.floor(random() ** 2 * 38000) : undefined, durationMs: 70 + Math.floor(random() ** 2 * 2400), outcome: random() < .012 ? 'error' : 'success' });
         }
         for (const [i, adapter] of providers.entries()) {
-            if (minute === 4 && adapter === 'claude') contexts[i] = 20000;
+            if (minute === 4 && adapter === 'claude') { preCompactionTokens = contexts[i]; contexts[i] = 20000; }
             const responses = calls ? (random() < .28 ? 0 : 1 + Number(random() > .76)) : 0;
             for (let response = 0; response < responses; response++) {
-                contexts[i] += 500 + Math.floor(random() * 3500);
+                contexts[i] += growth[i] + Math.floor(random() * 3500);
                 const input = random() < .13 ? 500 + Math.floor(random() * 2600) : contexts[i] + Math.floor(random() * 700);
                 const cached = Math.floor(input * (minute === 4 && adapter === 'claude' ? .25 : .58 + random() * .35));
                 const output = 70 + Math.floor(random() ** 2 * 2200);
@@ -56,7 +58,7 @@ function screenshotEvents(now = Date.now()) {
     result.push({ id: 'screenshot-domain', adapter: 'codex', kind: 'web', session: 'example-codex', timestamp: now - 6000, tool: 'fetch_document', outcome: 'unknown', domain: 'docs.example.test' });
     for (let i = 0; i < 18; i++) result.push({ id: 'screenshot-api-' + i, adapter: i % 2 ? 'codex' : 'claude', kind: 'api', timestamp: now - i * 40000 - 3000, durationMs: 250 + i * 113 % 1500, outcome: i === 7 ? 'error' : 'success', httpStatus: i === 7 ? 429 : 200, attempt: 1 });
     for (let i = 0; i < 8; i++) result.push({ id: 'screenshot-decision-' + i, adapter: 'codex', kind: 'decision', timestamp: now - i * 80000 - 1000, tool: i % 2 ? 'apply_patch' : 'read_file', outcome: 'unknown', decision: i === 3 ? 'denied' : 'approved' });
-    result.push({ id: 'screenshot-compaction', adapter: 'claude', kind: 'compaction', session: 'example-claude', timestamp: now - 300000, outcome: 'success', compactionCount: 1, compactionType: 'auto', preTokens: 60000, postTokens: 20000, durationMs: 3200 });
+    result.push({ id: 'screenshot-compaction', adapter: 'claude', kind: 'compaction', session: 'example-claude', timestamp: now - 300000, outcome: 'success', compactionCount: 1, compactionType: 'auto', preTokens: preCompactionTokens, postTokens: 20000, durationMs: 3200 });
     result.push({ id: 'screenshot-counter', adapter: 'codex', kind: 'compaction', timestamp: now - 180000, outcome: 'unknown', compactionCount: 2, compactionType: 'remote' });
     result.push({ id: 'screenshot-failed-compaction', adapter: 'copilot', kind: 'compaction', timestamp: now - 120000, outcome: 'error', compactionCount: 1 });
     return result.sort((a, b) => a.timestamp - b.timestamp);

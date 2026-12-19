@@ -11,6 +11,7 @@ const { runInNewContext } = require('node:vm');
 const { setImmediate: tick } = require('node:timers/promises');
 
 function fixture(overrides = {}) {
+    const status = { show() {}, dispose() {} };
     const commands = new Map(); const executed = []; const copied = []; const states = []; const notices = []; const dialogs = []; const receivers = [];
     const secret = 'a'.repeat(64); const vault = overrides.vault || new Map([['agent-usage-meter.receiver.token', secret]]);
     const files = new Map(overrides.exportExisting ? [[overrides.exportPath, 'old export']] : []); const workspaceState = overrides.workspaceState || new Map(); const readers = []; let stored = 0; let receive; let response = overrides.response; const settings = new Map(Object.entries(overrides.preferences || {}));
@@ -41,13 +42,14 @@ function fixture(overrides = {}) {
         async restore() {}
     }
     const vscode = {
+        MarkdownString: class { constructor(value, supportThemeIcons) { this.value = value; this.supportThemeIcons = supportThemeIcons; } },
         env: { language: 'en', clipboard: { writeText: async value => { if (overrides.clipboardError) throw overrides.clipboardError; copied.push(value); } } },
         Uri: { joinPath: (uri, ...parts) => ({ fsPath: join(uri.fsPath, ...parts) }), file: fsPath => ({ fsPath }) },
         ConfigurationTarget: { Global: 1 }, ViewColumn: { One: 1 }, StatusBarAlignment: { Right: 2 },
         workspace: { isTrusted: overrides.trusted !== false, textDocuments: [], onDidChangeConfiguration: () => ({ dispose() {} }), getConfiguration: () => { const snapshot = new Map(settings); return ({ inspect: key => ({ globalValue: snapshot.get(key) }), update: async (key, value) => { if (overrides.settingsError) throw failure('EPERM'); if (value === undefined) settings.delete(key); else settings.set(key, value); }, get: (key, fallback) => snapshot.has(key) ? snapshot.get(key) : key === 'port' ? 4819 : key === 'latencyWarningMs' && overrides.latencyWarningMs !== undefined ? overrides.latencyWarningMs : fallback }); } },
         commands: { executeCommand: async (...args) => { executed.push(args); if (overrides.revealError) throw overrides.revealError; }, registerCommand: (name, callback) => { commands.set(name, callback); return { dispose() {} }; } },
         window: {
-            createWebviewPanel: () => panel, createStatusBarItem: () => ({ show() {}, dispose() {} }),
+            createWebviewPanel: () => panel, createStatusBarItem: () => status,
             showOpenDialog: async () => undefined, showWarningMessage: async (text, ...choices) => { notices.push(text); dialogs.push({ text, choices }); return response; },
             showInformationMessage: async (text, options) => { dialogs.push({ text, options }); return undefined; },
             showSaveDialog: async () => overrides.exportPath ? { scheme: overrides.exportScheme || 'file', fsPath: overrides.exportPath } : undefined,
@@ -86,7 +88,7 @@ function fixture(overrides = {}) {
             delete: async key => { vault.delete(key); },
         },
     });
-    return { settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
+    return { status, settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
         receive({ type: 'action', action, options });
         const deadline = Date.now() + 3000;
         do { await tick(); if (!states.at(-1)?.busy) return; } while (Date.now() < deadline);
@@ -986,4 +988,14 @@ test('invalid saved activity windows fall back to the configured default', async
             assert.equal(app.last().preferences.chartMinutes, 30);
         } finally { await app.close(); }
     }
+});
+
+
+test('status bar summarizes retained activity in an untrusted native hover', async () => {
+    const app = fixture();
+    try {
+        await app.run('start'); app.receivers[0].store.add([{ id: 'a'.repeat(24), adapter: 'codex', kind: 'model', timestamp: Date.now(), outcome: 'success', inputTokens: 100, outputTokens: 20 }]);
+        await app.run('open'); app.repost(); await tick();
+        assert.match(app.status.text, /120 tokens/); assert.match(app.status.tooltip.value, /\| Measured responses \| \*\*1\*\* \|/); assert.equal(app.status.tooltip.isTrusted, false); assert.equal(app.status.tooltip.supportHtml, false); assert.equal(app.status.tooltip.supportThemeIcons, true); assert.equal(app.status.command, 'agent-usage-meter.open');
+    } finally { await app.close(); }
 });

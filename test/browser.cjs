@@ -32,7 +32,7 @@ async function main() {
         await page.addInitScript(() => {
             window.messages = []; let state;
             window.addEventListener('message', event => { if (event.origin === window.location.origin && event.data?.type === 'state') window.latestSyntheticState = event.data; });
-            window.acquireVsCodeApi = () => ({ postMessage: message => { window.messages.push(message); if (['about', 'about-close'].includes(message.action)) window.postMessage({ ...window.latestSyntheticState, aboutOpen: message.action === 'about', settingsOpen: false, setupTab: undefined }, location.origin); }, getState: () => state, setState: value => { state = value; } });
+            window.acquireVsCodeApi = () => ({ postMessage: message => { window.messages.push(message); if (['about', 'about-close'].includes(message.action)) window.postMessage({ ...window.latestSyntheticState, aboutOpen: message.action === 'about', settingsOpen: false, setupTab: undefined }, location.origin); }, getState: () => state, setState: value => { state = value; window.savedViewState = value; } });
         });
         const html = dashboardHtml({ css: origin + '/dashboard.css', js: origin + '/dashboard.js', chartjs: origin + '/activity-data.js', version: require('../package.json').version, cspSource: origin, nonce: 'synthetic-nonce' });
         // Keep icons bounded before the webview stylesheet arrives.
@@ -58,11 +58,259 @@ async function main() {
         await page.clock.install({ time: Date.now() });
         await page.goto(origin + '/index');
         await page.waitForFunction(() => window.messages.some(message => message.type === 'ready'));
-        const notification = { type: 'state', events: [], notice: 'Settings applied.', noticeId: 1, noticeExpiresAt: await page.evaluate(() => Date.now() + 15000) };
         const notify = value => page.evaluate(value => new Promise(resolve => {
             window.addEventListener('message', () => resolve(), { once: true });
             window.postMessage(value, location.origin);
         }), { ...value, events: value.events.map(event => event.filePath ? { ...event, pathDetails: targetPathDetails(event.filePath, event.targetType === 'directory') } : event) });
+        // Every integration reports its configuration status beside its own actions.
+        const setupState = { type: 'state', events: [],
+            setup: { revision: 1, managed: true, conflict: false, options: { path: '/synthetic/config.toml', files: false } },
+            assistantSetup: { managed: true, conflict: false, mode: 'editor', supported: ['editor'] },
+            claudeSetup: { revision: 1, managed: true, configured: true, conflict: false, options: { path: '/synthetic/settings.json' } },
+            cursorSetup: { revision: 1, managed: true, configured: true, conflict: false, options: { path: '/synthetic/hooks.json', files: false } } };
+        for (const [provider, statusId, stateKey] of [['codex', 'setup-status', 'setup'], ['copilot', 'assistant-status', 'assistantSetup'], ['claude', 'claude-setup-status', 'claudeSetup'], ['cursor', 'cursor-setup-status', 'cursorSetup']]) {
+            for (const theme of ['dark', 'light']) {
+                await notify({ ...setupState, setupTab: provider, preferences: { ...require('../out/preferences').defaults, theme } });
+                const status = page.locator('#' + statusId);
+                assert.equal(await status.innerText(), 'Settings applied', provider + ' has its own applied status.');
+                assert.equal(await status.evaluate(node => node.nextElementSibling.classList.contains('provider-actions')), true, provider + ' status immediately precedes its Apply/Restore actions.');
+                assert.equal(await status.evaluate(node => node.closest('.hook-card') === null), true, 'Integration status is separate from hook status.');
+                for (const width of [390, 1400]) {
+                    await page.setViewportSize({ width, height: 1100 });
+                    const panel = status.locator('..');
+                    assert.equal(await panel.evaluate(node => node.scrollWidth > node.clientWidth), false, provider + ' setup fits at ' + width + 'px.');
+                    const restoration = panel.locator('fieldset.setup-restoration');
+                    assert.equal(await restoration.count(), 1, provider + ' has the same restoration section.');
+                    assert.equal(await restoration.locator('legend').innerText(), 'Settings and restoration');
+                    assert.equal(await restoration.evaluate(node => node.classList.contains('setup-info')), false);
+                    const statusBox = await status.boundingBox();
+                    const actionsBox = await panel.locator('.provider-actions').boundingBox();
+                    assert.ok(statusBox.y + statusBox.height <= actionsBox.y, provider + ' status does not overlap its controls.');
+                }
+            }
+            await notify({ ...setupState, setupTab: provider, [stateKey]: { ...setupState[stateKey], conflict: true } });
+            assert.equal(await page.locator('#' + statusId).evaluate(node => node.classList.contains('setup-applied')), false, 'A configuration conflict cannot retain the applied success style.');
+            assert.notEqual(await page.locator('#' + statusId).innerText(), 'Settings applied');
+        }
+        // Overview interactions keep source-qualified sessions and collector state separate.
+        const overviewNow = await page.evaluate(() => Date.now());
+        const sharedSession = '1'.repeat(24);
+        const observation = (id, adapter, kind, extra = {}) => ({ id, adapter, kind, session: sharedSession, timestamp: overviewNow - 1000, outcome: 'success', ...extra });
+        const overviewEvents = [observation('a', 'codex', 'tool', { timestamp: overviewNow - 10000 }), observation('b', 'codex', 'tool', { outcome: 'error' }),
+            observation('c', 'codex', 'model', { inputTokens: 1000, outputTokens: 100 }), observation('d', 'codex', 'file'),
+            observation('e', 'cursor', 'tool', { outcome: 'unknown' }), observation('f', 'claude', 'api', { session: '2'.repeat(24), httpStatus: 503 }),
+            observation('g', 'copilot', 'model', { session: '3'.repeat(24), inputTokens: 0, outputTokens: 0 })];
+        const overviewState = { ...setupState, events: overviewEvents, running: true, receiverRunning: true, assistantRunning: true, claudeRunning: true,
+            cursorRunning: false, enabledProviders: ['codex', 'copilot', 'claude', 'cursor'], preferences: require('../out/preferences').defaults };
+        await notify(overviewState);
+        assert.equal(await page.locator('#session-rows tr').count(), 4);
+        assert.ok(await page.locator('.session-bar').count() > 0);
+        const headerTops = await page.locator('.session-table th').evaluateAll(nodes => nodes.map(node => {
+            const range = document.createRange(); range.selectNodeContents(node.firstChild); return range.getBoundingClientRect().top;
+        }));
+        assert.ok(headerTops.every(top => Math.abs(top - headerTops[0]) < 1), 'Column titles share their first header line.');
+        const axisBox = await page.locator('#session-time-range').boundingBox(), timelineBox = await page.locator('.session-timeline').first().boundingBox();
+        assert.ok(Math.abs(axisBox.x - timelineBox.x) < 1 && Math.abs(axisBox.width - timelineBox.width) < 1, 'Header dates and row timelines share endpoints.');
+        const nameBox = await page.locator('.session-select').first().boundingBox(), tokensBox = await page.locator('.session-token-reading').first().boundingBox();
+        const seenBox = await page.locator('.session-seen').first().boundingBox(), meterBox = await page.locator('.session-token-meter').first().boundingBox();
+        assert.ok(Math.abs(nameBox.y - tokensBox.y) < 1, 'Session and token values share their first line.');
+        assert.ok(Math.abs(seenBox.y + seenBox.height / 2 - meterBox.y - meterBox.height / 2) < 1, 'Session times and token bars share their second line.');
+        assert.equal(await page.locator('.freshness-caption').count(), 0);
+        const tableFonts = await page.evaluate(() => {
+            const size = selector => getComputedStyle(document.querySelector(selector)).fontSize;
+            return [size('.session-select'), size('.session-token-reading'), size('#recent td'), size('.session-seen'), size('.session-table th')];
+        });
+        assert.equal(tableFonts[0], tableFonts[2]); assert.equal(tableFonts[1], tableFonts[2], 'Session values match the other table cells.');
+        assert.equal(tableFonts[3], tableFonts[4], 'Secondary session text matches table header size.');
+        assert.equal(await page.locator('.session-timeline').first().evaluate(node => {
+            const baseline = Number(node.querySelector('.session-baseline').getAttribute('y1'));
+            return [...node.querySelectorAll('.session-axis-mark')].every(mark => Math.max(Number(mark.getAttribute('y1')), Number(mark.getAttribute('y2'))) <= baseline);
+        }), true, 'Timeline end marks rise above the baseline only.');
+        assert.equal(await page.locator('.freshness-row').count(), 4);
+        assert.equal(await page.locator('.freshness-heatmap rect').count(), 96);
+        assert.equal(await page.locator('#outcome-all').innerText(), '7');
+        assert.equal(await page.locator('#outcome-error').innerText(), '2');
+        assert.equal(await page.locator('#outcome-unknown').innerText(), '1');
+        assert.equal(await page.locator('#outcome-success').innerText(), '3');
+        assert.equal(await page.locator('#outcome-other').innerText(), '1');
+        const categoryCount = await page.locator('[data-outcome]:not([data-outcome=all]) strong').allTextContents();
+        assert.equal(categoryCount.reduce((sum, value) => sum + Number(value), 0), 7);
+        const baseline = await page.locator('.session-timeline').first().evaluate(node => node.getBoundingClientRect().y + Number(node.querySelector('.session-baseline').getAttribute('y1')) / 32 * node.getBoundingClientRect().height);
+        assert.ok(Math.abs(baseline - meterBox.y - meterBox.height) < 1, 'The timeline baseline aligns with the token meter bottom.');
+        await page.locator('[data-outcome=success]').click();
+        assert.equal(await page.locator('#recent tr').count(), 3);
+        assert.equal(await page.evaluate(() => window.savedViewState.outcome), 'success');
+        await page.locator('[data-outcome=other]').click();
+        assert.equal(await page.locator('#recent tr').count(), 1);
+        assert.equal(await page.locator('#calls').innerText(), '0');
+        assert.equal(await page.locator('#empty').innerText(), 'No tool calls match the current filters.');
+        assert.equal(await page.evaluate(() => window.savedViewState.outcome), 'other');
+        await page.locator('[data-outcome=all]').click();
+        assert.ok((await page.locator('.session-token-reading').allTextContents()).includes('0 / 0'), 'Reported zero remains a measurement.');
+        const freshnessCounts = () => page.locator('.freshness-heatmap rect title').allTextContents().then(values => values.map(value => value.split('Observations:').at(-1)));
+        const beforeOutcome = await freshnessCounts();
+        const beforeAge = await page.locator('.freshness-seen').first().innerText();
+        await page.clock.fastForward(2000);
+        assert.notEqual(await page.locator('.freshness-seen').first().innerText(), beforeAge, 'Freshness ages advance without new events.');
+        await page.locator('[data-outcome="error"]').click();
+        assert.equal(await page.locator('#recent tr').count(), 2); assert.equal(await page.locator('#calls').innerText(), '1');
+        assert.equal(await page.locator('#api-errors').innerText(), '1', 'HTTP failures do not trust a contradictory success flag.');
+        assert.deepEqual(await freshnessCounts(), beforeOutcome, 'Failure filters do not filter collector freshness.');
+        assert.equal(await page.evaluate(() => window.savedViewState.outcome), 'error');
+        await page.locator('[data-outcome="unknown"]').click();
+        assert.equal(await page.locator('#recent tr').count(), 1, 'Targets and sessions are not unknown completions.');
+        await page.locator('[data-outcome="all"]').click();
+        await page.locator('button.session-select').filter({ hasText: 'Codex' }).press('Enter');
+        assert.equal(await page.locator('#session').inputValue(), JSON.stringify(['codex', sharedSession]));
+        await notify(overviewState);
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.sessionKey), JSON.stringify(['codex', sharedSession]), 'Live updates preserve keyboard focus on a session.');
+        assert.equal(await page.locator('#calls').innerText(), '2');
+        assert.equal(await page.locator('#session-rows tr').count(), 1);
+        assert.equal(await page.locator('.freshness-row').count(), 4);
+        await page.locator('#source').selectOption('cursor');
+        assert.equal(await page.locator('#calls').innerText(), '1'); assert.equal(await page.locator('#tokens').innerText(), '—');
+        await page.locator('[data-outcome="error"]').click();
+        assert.equal(await page.locator('#recent tr').count(), 0); assert.equal(await page.locator('#session-empty').isVisible(), true);
+        await page.locator('[data-outcome="all"]').click(); await page.locator('#source').selectOption('all');
+        for (const theme of ['dark', 'light']) {
+            await notify({ ...overviewState, preferences: { ...overviewState.preferences, theme } });
+            for (const width of [390, 1400]) {
+                await page.setViewportSize({ width, height: 1100 });
+                assert.equal(await page.locator('.insights-grid').evaluate(node => node.scrollWidth > node.clientWidth), false, 'Overview stays within the dashboard at ' + width + 'px.');
+                assert.equal(await page.locator('body').evaluate(node => node.scrollWidth > innerWidth), false);
+            }
+        }
+        // Pagination and reset controls preserve independent filters and live-update state.
+        const pagedEvents = Array.from({ length: 19 }, (_, index) => observation('page-' + index, index % 2 ? 'cursor' : 'codex', 'tool', { session: String(index).padStart(24, '0'), timestamp: overviewNow - index * 1000 }));
+        pagedEvents.push(observation('no-session', 'claude', 'file', { session: undefined }));
+        const pagedState = { ...overviewState, events: pagedEvents };
+        await notify(pagedState);
+        assert.equal(await page.locator('#session-rows tr').count(), 8);
+        assert.equal(await page.locator('#session-page').innerText(), 'Page 1 of 3');
+        assert.equal(await page.locator('#session-unassigned').innerText(), 'Observations without a session: 1');
+        const missingBox = await page.locator('#session-unassigned').boundingBox(), paginationBox = await page.locator('#session-pagination').boundingBox();
+        assert.ok(Math.abs(missingBox.y + missingBox.height / 2 - paginationBox.y - paginationBox.height / 2) < 1, 'Coverage and pagination share one footer row.');
+        assert.equal(await page.locator('#session-overview .scroll').evaluate(node => node.scrollHeight > node.clientHeight), false);
+        assert.equal(await page.locator('#session-previous').isDisabled(), true);
+        await page.locator('#session-next').click();
+        const secondPage = await page.locator('#session-rows button').evaluateAll(nodes => nodes.map(node => node.dataset.sessionKey));
+        assert.equal(await page.locator('#session-coverage').innerText(), '9-16 of 19');
+        await notify(pagedState);
+        assert.equal(await page.locator('#session-page').innerText(), 'Page 2 of 3');
+        assert.deepEqual(await page.locator('#session-rows button').evaluateAll(nodes => nodes.map(node => node.dataset.sessionKey)), secondPage);
+        await page.locator('#session-next').click();
+        assert.equal(await page.locator('#session-rows tr').count(), 3);
+        assert.equal(await page.locator('#session-next').isDisabled(), true);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'session-previous');
+        await notify({ ...pagedState, events: pagedEvents.slice(0, 2) });
+        assert.equal(await page.locator('#session-pagination').isVisible(), false);
+        assert.equal(await page.locator('#session-rows tr').count(), 2);
+        await notify(pagedState);
+        await page.locator('#session-next').click();
+        const filterGeometry = () => page.locator('#query, #session, #source').evaluateAll(nodes => nodes.map(node => { const { x, y, width, height } = node.getBoundingClientRect(); return { x: x + window.scrollX, y: y + window.scrollY, width, height }; }));
+        const initialFilterGeometry = await filterGeometry();
+        await page.locator('#query').fill('read_file');
+        assert.equal(await page.locator('#query-clear').isVisible(), true);
+        assert.deepEqual(await filterGeometry(), initialFilterGeometry, 'Search clearing uses reserved space like the dropdown filters.');
+        await page.locator('#query-clear').press('Enter');
+        assert.equal(await page.locator('#query').inputValue(), '');
+        assert.equal(await page.evaluate(() => window.savedViewState.query), '');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'query');
+        assert.equal(await page.locator('#query-clear').isVisible(), false);
+        assert.deepEqual(await filterGeometry(), initialFilterGeometry);
+        assert.equal(await page.locator('#query-clear path').getAttribute('d'), await page.locator('#source-clear path').getAttribute('d'), 'Search and dropdown clearing use the same Bootstrap glyph.');
+        await page.locator('#source').selectOption('cursor');
+        assert.deepEqual(await filterGeometry(), initialFilterGeometry, 'Showing a clear control must not resize or move the global filters.');
+        assert.equal(await page.locator('#session-page').innerText(), 'Page 1 of 2');
+        assert.equal(await page.locator('#source-clear').isVisible(), true);
+        await page.locator('#source-clear').press('Enter');
+        assert.equal(await page.locator('#source').inputValue(), 'all');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'source');
+        assert.equal(await page.locator('#source-clear').isVisible(), false);
+        assert.deepEqual(await filterGeometry(), initialFilterGeometry, 'Clearing a source keeps every filter in place.');
+        await page.locator('#session-rows button').first().click();
+        assert.deepEqual(await filterGeometry(), initialFilterGeometry, 'Selecting a session keeps every filter in place.');
+        assert.equal(await page.locator('#session-clear').isVisible(), true);
+        await page.locator('#session-clear').click();
+        assert.equal(await page.locator('#session').inputValue(), '');
+        assert.equal(await page.locator('#session-rows tr').count(), 8);
+        assert.equal(await page.locator('#session-clear').isVisible(), false);
+        assert.deepEqual(await filterGeometry(), initialFilterGeometry, 'Clearing a session keeps every filter in place.');
+        for (const id of ['session', 'source']) {
+            const select = page.locator('#' + id), reset = page.locator('#' + id + '-clear');
+            await select.selectOption({ index: 1 });
+            const selectBox = await select.boundingBox(), resetBox = await reset.boundingBox();
+            assert.ok(resetBox.x > selectBox.x && resetBox.x + resetBox.width < selectBox.x + selectBox.width, 'The clear icon is inside the dropdown border.');
+            assert.ok(resetBox.y >= selectBox.y && resetBox.y + resetBox.height <= selectBox.y + selectBox.height);
+            await reset.click();
+        }
+        await page.locator('#chart-window').selectOption('60');
+        assert.equal(await page.locator('#chart-window-clear').count(), 0, 'Only global filters have clear controls.');
+        assert.equal(await page.locator('#chart-window').inputValue(), '60');
+        assert.equal(await page.evaluate(() => window.savedViewState.chartMinutes), 60);
+        await page.locator('#chart-window').selectOption('15');
+        assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'action', action: 'chart-window', options: { minutes: 15 } });
+        assert.equal(await page.evaluate(() => window.savedViewState.session), '');
+        assert.equal(await page.evaluate(() => window.savedViewState.source), 'all');
+        assert.equal(await page.locator('#session-overview').evaluate(node => node.previousElementSibling?.id), 'recent-observations');
+        // Configured, paused, collecting and historical-only rows use independent state.
+        await notify({ ...overviewState, events: [], running: false, receiverRunning: false, assistantRunning: false, claudeRunning: false, cursorRunning: false, enabledProviders: ['cursor'] });
+        assert.equal(await page.locator('[data-provider=codex] .freshness-status').innerText(), 'Stopped');
+        assert.equal(await page.locator('[data-provider=cursor] .freshness-status').innerText(), 'Paused');
+        assert.equal(await page.locator('.freshness-seen').filter({ hasText: 'No retained activity' }).count(), 4);
+        await notify({ type: 'state', events: [], preferences: overviewState.preferences });
+        assert.equal(await page.locator('.freshness-row').count(), 0);
+        assert.equal(await page.locator('#freshness-empty').isVisible(), true);
+        await notify({ type: 'state', events: [observation('old', 'codex', 'tool', { timestamp: overviewNow - 7200000 })], preferences: overviewState.preferences });
+        assert.equal(await page.locator('[data-provider=codex] .freshness-status').innerText(), 'Not configured');
+        assert.equal(await page.locator('.heat-observed').count(), 0);
+        assert.notEqual(await page.locator('.freshness-seen').innerText(), 'No retained activity');
+        await page.setViewportSize({ width: 1400, height: 1100 });
+        for (const theme of ['dark', 'light']) {
+            await notify({ ...overviewState, preferences: { ...overviewState.preferences, theme } });
+            assert.equal(await page.locator('#outcome-filter-label').innerText(), 'Filter by outcome');
+            const controlBox = await page.locator('.outcome-controls').boundingBox(), barBox = await page.locator('#outcome-distribution').boundingBox();
+            const buttonsBox = await page.locator('.outcome-buttons').boundingBox();
+            assert.ok(barBox.x >= buttonsBox.x + buttonsBox.width && barBox.x - buttonsBox.x - buttonsBox.width <= 16, 'The distribution starts after the filters.');
+            assert.ok(Math.abs(barBox.x + barBox.width - controlBox.x - controlBox.width) < 1, 'The bar reaches the right edge of the filter row.');
+            const headingBox = await page.locator('.outcome-heading').boundingBox(), helpBox = await page.locator('.outcome-heading .info-toggle').boundingBox();
+            const filterBox = await page.locator('.filters').boundingBox(), navBox = await page.locator('nav').boundingBox();
+            assert.ok(Math.abs((headingBox.y - filterBox.y - filterBox.height) - (filterBox.y - navBox.y - navBox.height)) < 1, 'Outcome and search labels have the same gap from the controls above them.');
+            assert.ok(helpBox.y >= headingBox.y && helpBox.y + helpBox.height <= headingBox.y + headingBox.height, 'Help sits on the label line.');
+            const failureBox = await page.locator('.outcome-segment.error').boundingBox();
+            assert.ok(Math.abs(failureBox.height - barBox.height) < 1 && Math.abs(failureBox.y - barBox.y) < 1, 'All segments share the track height.');
+            const distribution = await page.locator('#outcome-distribution').evaluate(node => {
+                const failure = node.querySelector('.error'); const width = node.getBoundingClientRect().width;
+                return { specified: parseFloat(failure.style.width), rendered: failure.getBoundingClientRect().width / width * 100 };
+            });
+            assert.ok(Math.abs(distribution.specified - distribution.rendered) < 0.1, 'Rendered widths follow the visual floor allocation.');
+            await page.setViewportSize({ width: 390, height: 1100 });
+            await page.locator('.outcome-heading .info-toggle').click();
+            const help = await page.locator('#outcome-help').boundingBox();
+            assert.ok(help.x >= 0 && help.x + help.width <= 390, 'Outcome help stays inside a narrow viewport.');
+            await page.locator('.outcome-heading .info-toggle').click();
+            await page.setViewportSize({ width: 1400, height: 1100 });
+            const selectedBackgrounds = [];
+            for (const name of ['all', 'error', 'unknown']) {
+                await page.locator('[data-outcome="' + name + '"]').click();
+                selectedBackgrounds.push(await page.locator('[data-outcome="' + name + '"]').evaluate(node => getComputedStyle(node).backgroundColor));
+            }
+            assert.equal(new Set(selectedBackgrounds).size, 3, 'Selected outcomes have distinct theme-aware backgrounds.');
+            await page.locator('[data-outcome="all"]').click();
+            for (const width of [390, 1400]) {
+                await page.setViewportSize({ width, height: 1100 });
+                await notify({ type: 'state', events: [], aboutOpen: true, preferences: { ...overviewState.preferences, theme } });
+                const about = await page.locator('#about-panel').boundingBox();
+                const content = await page.locator('#about-panel>p,#about-panel>ul').evaluateAll(nodes => nodes.map(node => { const box = node.getBoundingClientRect(); return { x: box.x, right: box.right }; }));
+                assert.ok(content.every(box => box.x - about.x >= 15 && about.x + about.width - box.right >= 15), 'About keeps consistent inner padding.');
+                assert.equal(await page.locator('#about-panel').evaluate(node => node.scrollWidth > node.clientWidth), false);
+                assert.equal(await page.locator('body').evaluate(node => node.scrollWidth > innerWidth), false);
+            }
+        }
+        // Keep the remaining scenarios independent of these setup drafts.
+        await page.reload();
+        await page.waitForFunction(() => window.messages.some(message => message.type === 'ready'));
+        const notification = { type: 'state', events: [], notice: 'Settings applied.', noticeId: 1, noticeExpiresAt: await page.evaluate(() => Date.now() + 15000) };
         await notify(notification); await page.locator('#notice').waitFor({ state: 'visible' });
         await notify({ ...notification, notice: 'History exported.', noticeExportName: 'export <example> & #1.json' });
         assert.equal(await page.locator('#notice-export-name').innerText(), 'export <example> & #1.json');
@@ -111,7 +359,7 @@ async function main() {
         assert.equal(await page.locator('#error').isVisible(), false, 'Expired errors do not return on repost.');
         // Setup notices use the same deadline as the top notification, without another host message.
         for (const [provider, statusId] of [['codex', 'setup-status'], ['copilot', 'assistant-status'], ['claude', 'claude-setup-status']]) {
-            const applied = { ...notification, notice: 'Configuration applied. Restart the client.', noticeId: 20 + ['codex', 'copilot', 'claude'].indexOf(provider),
+            const applied = { ...notification, notice: 'Configuration applied. Press Ctrl+Shift+P, then run Developer: Reload Window.', noticeId: 20 + ['codex', 'copilot', 'claude'].indexOf(provider),
                 noticeProvider: provider, noticeExpiresAt: await page.evaluate(() => Date.now() + 15000), setupTab: provider,
                 setup: { revision: 1, managed: true, conflict: false, options: { path: '/synthetic/config.toml', files: false } },
                 assistantSetup: { managed: true, conflict: false, mode: 'editor', supported: ['editor'] },
@@ -121,6 +369,10 @@ async function main() {
             assert.equal(await status.isVisible(), false, 'The timed notice replaces the stable status.');
             assert.equal(await page.locator('#' + statusId + '-notice #notice').isVisible(), true, 'Setup uses one inline notification.');
             assert.equal(await page.locator('#notice-text').innerText(), applied.notice);
+            assert.deepEqual(await page.locator('#notice-text strong').allTextContents(), ['Ctrl+Shift+P', 'Developer: Reload Window']);
+            const restart = { codex: 'setup-restart', copilot: 'assistant-restart', claude: 'claude-restart' }[provider];
+            assert.deepEqual(await page.locator('#' + restart + ' strong').allTextContents(), ['Ctrl+Shift+P', 'Developer: Reload Window']);
+            assert.equal(await page.locator('#' + restart).evaluate(node => getComputedStyle(node).fontSize === getComputedStyle(node.querySelector('strong')).fontSize), true);
             assert.equal(await page.locator('#notice-close').isVisible(), true);
             assert.equal(await page.locator('#notice-seconds').innerText(), '15');
             assert.equal(await page.locator('#notification-home #notice').count(), 0, 'Do not repeat the same message above setup.');
@@ -156,8 +408,10 @@ async function main() {
                 document.body.className = theme;
                 document.body.style.setProperty('--vscode-foreground', color);
             }, { theme, color });
-            assert.equal(await page.locator('.robot-mouth').evaluate(icon => getComputedStyle(icon).fill), theme === 'vscode-high-contrast' ? color : 'rgb(191, 195, 200)');
-            assert.equal(await page.locator('.robot-face').evaluate(icon => getComputedStyle(icon).fill), theme === 'vscode-high-contrast' ? await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor) : 'rgb(6, 13, 35)');
+            assert.equal(await page.locator('.robot-mouth').evaluate(icon => getComputedStyle(icon).fill), theme === 'vscode-high-contrast' ? color : 'rgb(239, 229, 232)');
+            const face = await page.locator('.robot-face').evaluate(icon => getComputedStyle(icon).fill);
+            if (theme === 'vscode-high-contrast') assert.equal(face, await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor));
+            else assert.match(face, /meter-face/);
         }
         await page.evaluate(() => { document.body.className = 'vscode-dark'; document.body.style.removeProperty('--vscode-foreground'); });
         assert.equal(await page.locator('.header-actions button').count(), 3);
@@ -364,7 +618,7 @@ async function main() {
             assert.equal(await firstPoint.evaluate(node => node === document.activeElement), true);
             assert.equal(await page.locator('#input-trend-help').isVisible(), false);
             await page.locator('[aria-controls=input-trend-help]').click();
-            assert.match(await page.locator('#input-trend-help').innerText(), /cached input.*filtered history.*context window/);
+            assert.match(await page.locator('#input-trend-help').innerText(), /maximum.*all retained.*current filters.*120 recent.*cached input.*context-window/);
             await page.locator('[aria-controls=input-trend-help]').press('Escape');
             await page.locator('#response-diagnostics details').evaluate(node => { node.open = true; });
             assert.match(await page.locator('#compactions').innerText(), /80%.*20%/s);
@@ -406,6 +660,9 @@ async function main() {
         assert.deepEqual(await page.locator('.about-links a').evaluateAll(nodes => nodes.map(node => node.href)), ['https://aum.vadim.dev/', 'https://github.com/tekkidev/aum-vscode', 'https://linkedin.com/in/vadikus']);
         assert.equal(await page.locator('.about-links .icon').count(), 3);
         assert.equal(await page.locator('.about-links a').last().innerText(), 'Author on LinkedIn');
+        assert.equal(await page.locator('.about-support > span').innerText(), 'Support the project');
+        assert.equal(await page.locator('.about-support a').innerText(), 'Star on GitHub');
+        assert.equal(await page.locator('.about-support a').getAttribute('href'), 'https://github.com/tekkidev/aum-vscode');
         const gradients = await page.locator('.about-links a, .about-license a, .about-actions .inline-link').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundImage));
         assert.ok(gradients.every(image => image.startsWith('linear-gradient(')), 'About links and actions share the blue gradient.');
         const decorativeIcons = page.locator('.about-actions .icon, .about-links .icon');
@@ -1097,9 +1354,42 @@ async function main() {
                 await page.locator('#cursor-panel').waitFor({ state: 'visible' });
                 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
                 await page.screenshot({ path: join(tmpdir(), 'aum-cursor-setup-' + theme + '.png'), fullPage: true });
+                await page.evaluate(() => window.scrollTo(0, 0));
+                const panel = await page.locator('#agent-setup-panel').boundingBox();
+                const tabs = await page.locator('.provider-tabs').boundingBox();
+                await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-integrations-' + theme + '.png'), clip: { x: panel.x, y: panel.y, width: panel.width, height: tabs.y + tabs.height - panel.y + 16 } });
             }
         }
         const screenshotNow = new Date('2026-12-01T13:45:37').getTime(); await page.clock.setSystemTime(screenshotNow);
+        // Reference values are independent of the dashboard aggregators.
+        {
+            const audit = require('./measurement-fixture.cjs')(screenshotNow);
+            const auditState = { type: 'state', events: audit, running: true, receiverRunning: true, cursorRunning: true, locale: 'en', preferences: require('../out/preferences').defaults };
+            await notify(auditState); await page.locator('#source').selectOption('all'); await page.locator('#query').fill(''); await page.locator('#session').selectOption('');
+            assert.equal(await page.locator('#calls').innerText(), '5'); assert.equal(await page.locator('#tokens').getAttribute('title'), '406,650 tokens');
+            assert.equal(await page.locator('#success').innerText(), '75%'); assert.equal(await page.locator('#latency').getAttribute('title'), '1,220 milliseconds');
+            assert.equal(await page.locator('#sessions').innerText(), '4'); assert.equal(await page.locator('#warnings').innerText(), '1');
+            assert.equal(await page.locator('#request-largest').innerText(), '395,811'); assert.equal(await page.locator('#request-coverage').innerText(), '3 of 4 responses · Latest 3 shown');
+            assert.equal(await page.locator('#request-input-detail').innerText(), 'Median 10,000 · P95 395,811'); assert.equal(await page.locator('#input-trend .input-dot').count(), 3);
+            assert.equal(await page.locator('#cache-ratio').innerText(), '49.8%'); assert.equal(await page.locator('#reported-cost').innerText(), '$0.003');
+            assert.equal(await page.locator('#reasoning-total').innerText(), '10'); assert.equal(await page.locator('#reasoning-share-label').innerText(), '20%'); assert.equal(await page.locator('#compaction-total').innerText(), '2');
+            assert.equal(await page.locator('#api-total').innerText(), '2'); assert.equal(await page.locator('#api-errors').innerText(), '1'); assert.equal(await page.locator('#api-unknown').innerText(), '0');
+            for (const id of ['approval-approved', 'approval-denied', 'approval-unknown']) assert.equal(await page.locator('#' + id).innerText(), '1');
+            const command = page.locator('#tools tr').filter({ hasText: 'tool_command' }); assert.equal(await command.locator('td').nth(1).innerText(), '2'); assert.equal(await command.locator('td').nth(4).innerText(), '2,600 ms');
+            assert.equal(await page.locator('#targets tr').count(), 2); assert.equal(await page.locator('#domains tr td').last().innerText(), '2');
+            const lower = { id: 'audit-lower', adapter: 'codex', kind: 'model', timestamp: screenshotNow, outcome: 'success', inputTokens: 300, outputTokens: 20 };
+            await notify({ ...auditState, events: [...audit, lower] }); assert.equal(await page.locator('#request-largest').innerText(), '395,811'); assert.equal(await page.locator('#input-trend .input-dot').count(), 4);
+            await notify({ ...auditState, events: [...audit, lower, { ...lower, id: 'audit-higher', inputTokens: 500000 }] }); assert.equal(await page.locator('#request-largest').innerText(), '500,000');
+            await page.locator('#source').selectOption('claude'); assert.equal(await page.locator('#calls').innerText(), '1'); assert.equal(await page.locator('#request-largest').innerText(), '10,000'); assert.equal(await page.locator('#tokens').getAttribute('title'), '10,500 tokens');
+            await page.locator('#source').selectOption('all'); await page.locator('#session').selectOption(JSON.stringify(['codex', 'a'.repeat(24)])); assert.equal(await page.locator('#calls').innerText(), '2'); assert.equal(await page.locator('#request-largest').innerText(), '395,811');
+            await page.locator('#session').selectOption(''); await page.locator('#query').fill('tool_command'); assert.equal(await page.locator('#calls').innerText(), '2'); assert.equal(await page.locator('#request-largest').innerText(), '—');
+            await page.locator('#query').fill(''); await notify({ ...auditState, events: [] }); assert.equal(await page.locator('#calls').innerText(), '0'); assert.equal(await page.locator('#tokens').innerText(), '—'); assert.equal(await page.locator('#request-largest').innerText(), '—');
+            assert.equal(await page.locator('#input-trend .input-dot').count(), 0);
+            const sampled = [{ ...lower, id: 'audit-older-max', timestamp: screenshotNow - 150000, inputTokens: 395811 }, ...Array.from({ length: 121 }, (_, i) => ({ ...lower, id: 'audit-sampled-' + i, timestamp: screenshotNow - (121 - i) * 1000, inputTokens: 100 + i }))];
+            await notify({ ...auditState, events: sampled }); assert.equal(await page.locator('#request-largest').innerText(), '395,811'); assert.equal(await page.locator('#input-trend .input-dot').count(), 120);
+            assert.equal(await page.locator('#request-coverage').innerText(), '122 of 122 responses · Latest 120 shown');
+            assert.ok(!(await page.locator('#input-trend').textContent()).includes('395.8K'), 'The recent plot has its own scale while the maximum retains its full scope.');
+        }
         const scene = { type: 'state', events: screenshotEvents(screenshotNow), demo: true, running: true, receiverRunning: true, assistantRunning: true, claudeRunning: true, enabledProviders: ['codex', 'copilot', 'claude'], locale: 'en', preferences: { ...require('../out/preferences').defaults, timeFormat: '24h' } };
         await notify(scene); await page.locator('#dashboard-content').waitFor({ state: 'visible' });
         await page.locator('#query').fill(''); await page.locator('#source').selectOption('all');
@@ -1313,7 +1603,12 @@ async function main() {
         assert.equal(await page.locator('#recent tr').count(), 100);
         assert.deepEqual(await page.locator('#targets tr').evaluateAll(rows => rows.map(row => row.lastElementChild.textContent)), ['2', '2', '1']);
         assert.equal(await page.locator('#recent tr').filter({ hasText: 'other' }).count(), 0, 'Recent rows are capped without dropping earlier retained target totals.');
+        await page.clock.setFixedTime(screenshotNow);
         await notify(scene);
+        for (const key of ['calls', 'input', 'output']) {
+            const reading = await page.locator('#activity-' + key + '-recent .activity-stat-value').innerText();
+            assert.ok(reading !== '—' && reading !== '0', 'Screenshot examples include recent ' + key + ' activity.');
+        }
         const screenshotPath = process.env.AGENT_USAGE_METER_SCREENSHOT || join(tmpdir(), 'agent-usage-meter-synthetic.png');
         const variant = suffix => screenshotPath.replace(/(\.png)?$/, suffix + '.png');
         await page.mouse.move(0, 0); await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
@@ -1349,6 +1644,7 @@ async function main() {
         // Dashboard overrides must remain readable when the editor uses the opposite theme.
         const nativeStyle = await page.locator('html').getAttribute('style');
         const nativeClass = await page.locator('body').getAttribute('class');
+        const warmPalettes = new Map();
         for (const [host, theme] of [['dark', 'light'], ['light', 'dark'], ['dark', 'system'], ['light', 'system']]) {
             await page.evaluate(host => {
                 document.body.className = 'vscode-' + host;
@@ -1357,6 +1653,13 @@ async function main() {
                 for (const [key, value] of Object.entries(palette)) document.documentElement.style.setProperty('--vscode-' + key, value);
             }, host);
             await notify({ ...scene, preferences: { ...scene.preferences, theme } });
+            const effectiveTheme = theme === 'system' ? host : theme;
+            const warmPalette = await page.locator('body').evaluate(node => {
+                const style = getComputedStyle(node);
+                return ['--gold', '--ember', '--accent'].map(key => style.getPropertyValue(key).trim());
+            });
+            if (warmPalettes.has(effectiveTheme)) assert.deepEqual(warmPalette, warmPalettes.get(effectiveTheme), 'Warm accents follow the dashboard theme independently of the editor.');
+            else warmPalettes.set(effectiveTheme, warmPalette);
             if (theme === 'light' || (host === 'light' && theme === 'system')) {
                 assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(244, 244, 244)');
                 const surfaces = await page.locator('article:not(.activity-stat), .inline-panel').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));

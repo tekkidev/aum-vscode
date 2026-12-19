@@ -31,7 +31,7 @@ sends allowlisted metadata to a separate authenticated loopback receiver. Prompt
 tool output, transcripts and identities are discarded. Target paths and domains
 require Cursor-specific opt-in. Hooks do not change tool results or permissions.
 Input size and delivery time are bounded, and oversized or undeliverable events
-are skipped. Restoring previous settings removes AUM's hooks.
+are skipped. Restoring previous settings removes Agent Usage Meter's hooks.
 
 Codex accepts authenticated OTLP/HTTP JSON logs and compaction metrics. Only
 compaction sums are decoded from metrics. Cumulative counters establish a baseline
@@ -65,7 +65,8 @@ information, and domains can identify internal services. Keep exports private.
 
 Automatic setup validates configuration, saves an encrypted backup in VS Code
 SecretStorage and uses private temporary files for replacement. Update and restore
-refuse unexpected external edits. The extension never grants Codex hook approval.
+preserve unrelated edits and refuse changes to managed exporters, credentials,
+privacy controls or hooks. The extension never grants Codex hook approval.
 Removing or changing a hook clears approvals for removed or changed slots;
 unchanged slots keep theirs. Backups may contain pre-existing credentials;
 restore before removing the extension or its profile. The coding-agent configuration files must be

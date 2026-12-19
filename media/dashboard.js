@@ -10,7 +10,16 @@
         let text = Object.hasOwn(messages, source) ? messages[source] : source;
         return String(text).replace(/\{(\d+)\}/g, (match, i) => String(args[Number(i)] ?? match));
     };
-    const set = (id, value) => { byId(id).textContent = typeof value === 'string' ? t(value) : value; };
+    const set = (id, value) => {
+        const element = byId(id); const text = typeof value === 'string' ? t(value) : value;
+        if (id.endsWith('-restart') || id === 'notice-text') {
+            const emphasis = /^(?:Ctrl\+Shift\+P|Cmd\+Shift\+P|Developer: Reload Window)$/;
+            element.replaceChildren(...String(text ?? '').split(/(Ctrl\+Shift\+P|Cmd\+Shift\+P|Developer: Reload Window)/).map(part => {
+                if (!emphasis.test(part)) return document.createTextNode(part);
+                const strong = document.createElement('strong'); strong.textContent = part; return strong;
+            }));
+        } else element.textContent = text;
+    };
     function setupStatus(id, text, applied, conflict) {
         const element = byId(id);
         element.querySelector('.setup-status-text').textContent = t(text);
@@ -55,7 +64,7 @@
         if (notice.parentElement !== destination) destination.append(notice);
         for (const [provider, id, saved, conflictText, emptyText] of [
             ['codex', 'setup-status', state.setup, 'Configuration changed outside Agent Usage Meter. Reconcile those edits before updating or restoring.', 'No setup is saved for this integration. Apply the options to configure it.'],
-            ['copilot', 'assistant-status', state.assistantSetup, 'Settings changed outside Agent Usage Meter. Reconcile those edits before applying or restoring.', state.assistantSetup?.supported.length === 0 ? 'This editor does not provide supported local export settings. Update the editor and its GitHub Copilot integration.' : 'Review the mode, then apply local monitoring settings.'],
+            ['copilot', 'assistant-status', state.assistantSetup, 'Settings changed outside Agent Usage Meter. Reconcile those edits before applying or restoring.', state.assistantSetup?.supported.length === 0 ? 'This editor does not provide supported local export settings. Update the editor and its GitHub Copilot integration.' : 'Apply and start to configure this integration.'],
             ['cursor', 'cursor-setup-status', state.cursorSetup, 'External edits detected. Reconcile the settings file before applying or restoring.', 'Apply and start to configure this integration.'],
             ['claude', 'claude-setup-status', state.claudeSetup, 'External edits detected. Reconcile the settings file before applying or restoring.', 'Apply and start to configure this integration.']
         ]) {
@@ -109,6 +118,8 @@
     byId('chart-window').value = String(chartMinutes);
     let source = ['all', ...providers].includes(preferences.source) ? preferences.source : 'all'; byId('source').value = source;
     let session = typeof preferences.session === 'string' ? preferences.session : '';
+    let outcome = ['success', 'error', 'unknown', 'other'].includes(preferences.outcome) ? preferences.outcome : 'all';
+    let sessionPage = 0; let sessionFilterKey;
     byId('query').value = typeof preferences.query === 'string' ? preferences.query.slice(0, 160) : '';
     const requestOutcome = event => event.outcome === 'error' || event.httpStatus >= 400 ? 'error' : event.outcome === 'success' || (event.httpStatus >= 200 && event.httpStatus < 300) ? 'success' : 'unknown';
     const providerName = value => ({ codex: 'Codex', copilot: 'Copilot', claude: 'Claude Code', cursor: 'Cursor' })[value] || '—';
@@ -118,7 +129,7 @@
     const sessionKey = event => event.session ? JSON.stringify([event.adapter, event.session]) : '';
     const latencyText = value => value === undefined ? '—' : value >= 3600000 ? format(value / 3600000) + ' h' : value >= 60000 ? format(value / 60000) + ' min' : value >= 1000 ? format(value / 1000) + ' s' : format(value) + ' ms';
     const metricText = (key, value) => value === undefined ? '—' : key === 'latency' ? latencyText(value) : key === 'success' ? format(value) + '%' : compact(value);
-    const save = () => vscode.setState({ query: byId('query').value, session, source, chartMinutes, series });
+    const save = () => vscode.setState({ query: byId('query').value, session, source, chartMinutes, series, outcome });
     function row(values) {
         const tr = document.createElement('tr');
         for (const value of values) { const td = document.createElement('td'); td.textContent = value; tr.append(td); }
@@ -215,7 +226,7 @@
             } else if (previousSettings && previousSettings.chartMinutes !== settings.chartMinutes || !previousSettings && !preferences.chartMinutes) chartMinutes = settings.chartMinutes;
             previousChartMinutes = state.chartMinutes; byId('chart-window').value = String(chartMinutes);
             if (previousSettings && previousSettings.defaultSource !== settings.defaultSource || !previousSettings && !preferences.source) { source = settings.defaultSource; byId('source').value = source; session = ''; }
-            if (state.settingsOpen && (!settingsWereOpen || resetDraft)) for (const [key, value] of Object.entries(settings)) { const field = byId('setting-' + key); if (field) field.value = String(value); }
+            if (state.settingsOpen && (!settingsWereOpen || resetDraft)) for (const [key, value] of Object.entries(settings)) { const field = byId('setting-' + key); if (field) { if (field.type === 'checkbox') field.checked = !!value; else field.value = String(value); } }
             if (!state.settingsOpen) byId('setting-exportFormat').value = settings.exportFormat || 'json';
             previousSettings = settings;
             set('retention-note', settings.retentionDays ? t('Local history: {0}. Event limit: {1}. Clear history requires confirmation. Existing exports and agent source files are kept.', t(settings.retentionDays + (settings.retentionDays === 1 ? ' day in SQLite' : ' days in SQLite')), settings.maxEvents.toLocaleString(state.locale)) : t('Memory-only history: up to 24 hours and {0} events. Closing the extension host clears it.', settings.maxEvents.toLocaleString(state.locale)));
@@ -257,7 +268,9 @@
             byId('claude-config-path').value = claude.options.path;
             byId('claude-panel').dataset.revision = String(claude.revision);
         }
-        set('claude-restart', state.restartHint || 'Restart the client after applying or restoring settings.');
+        const restartHint = state.restartHint || t('Press {0}, then run Developer: Reload Window.', /Mac/.test(navigator.platform) ? 'Cmd+Shift+P' : 'Ctrl+Shift+P');
+        set('assistant-restart', restartHint);
+        set('claude-restart', t('{0} For the CLI, exit and reopen Claude Code.', restartHint));
         for (const selected of providers) {
             const running = providerRunning(selected);
             const tab = byId('provider-tab-' + selected); const active = state.setupTab === selected;
@@ -279,7 +292,7 @@
                 byId('domain-names').checked = setup.options.domains === true;
                 document.querySelector('[name=observation][value=' + (setup.options.files ? 'files' : 'usage') + ']').checked = true;
             }
-            set('setup-restart', t('{0} For the CLI, exit and reopen Codex. Managed settings may take precedence.', state.restartHint || t('In VS Code, press {0}, then run Developer: Reload Window.', /Mac/.test(navigator.platform) ? 'Cmd+Shift+P' : 'Ctrl+Shift+P')));
+            set('setup-restart', t('{0} For the CLI, exit and reopen Codex. Managed settings may take precedence.', restartHint));
             byId('setup-restore').disabled = !!state.busy || !setup.managed || setup.conflict;
         } else { setupRevision = undefined; }
         updateTargetOptions();
@@ -316,9 +329,15 @@
         const all = document.createElement('option'); all.value = ''; all.textContent = t('All sessions');
         byId('session').replaceChildren(all, ...sessions.map(([key, label]) => { const option = document.createElement('option'); option.value = key; option.textContent = label; return option; }));
         if (!sessions.some(([key]) => key === session)) { session = ''; } byId('session').value = session;
+        updateFilterResets();
         const query = byId('query').value.toLowerCase().trim();
-        const events = sourceEvents.filter(event => (!session || sessionKey(event) === session) &&
+        const filterKey = JSON.stringify([source, session, query, outcome]);
+        if (filterKey !== sessionFilterKey) { sessionPage = 0; sessionFilterKey = filterKey; }
+        const matchingEvents = sourceEvents.filter(event => (!session || sessionKey(event) === session) &&
             (!query || `${event.tool || ''} ${event.model || ''} ${event.filePath || ''} ${event.domain || ''}`.toLowerCase().includes(query)));
+        renderOutcomeFilters(matchingEvents);
+        const events = AgentUsageMeterActivity.filterObservations(matchingEvents, outcome);
+        renderSessionOverview(events); renderCollectionFreshness();
         const rowLimit = AgentUsageMeterActivity.tableRowLimit(state.preferences?.tableRowLimit);
         const tools = events.filter(event => event.kind === 'tool');
         const files = events.filter(event => event.kind === 'file');
@@ -365,6 +384,7 @@
             latency.setAttribute('aria-label', latency.title); latency.tabIndex = 0;
             return toolRow;
         }));
+        set('empty', state.events.length ? 'No tool calls match the current filters.' : 'Choose a source and configure its integration to see reported activity.');
         byId('empty').hidden = groups.size > 0; renderPie(groups); renderSparks(events);
         byId('models').replaceChildren(...diagnostics.models.sort((a, b) => b.responses - a.responses).slice(0, rowLimit).map(detail => {
             const cached = format(detail.cacheReadTokens);
@@ -478,6 +498,118 @@
         if (focusedObservation) { const row = [...byId('recent').rows].find(row => row.dataset.observationId === focusedObservation); if (row) { row.tabIndex = -1; row.focus({ preventScroll: true }); } }
         renderTraces(); renderChart(events); fitPaths(); updateCopyFeedback();
     }
+    const relativeObservation = timestamp => {
+        if (timestamp === undefined) return t('No retained activity');
+        const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+        const value = seconds < 60 ? -seconds : seconds < 3600 ? -Math.floor(seconds / 60) : seconds < 86400 ? -Math.floor(seconds / 3600) : -Math.floor(seconds / 86400);
+        return new Intl.RelativeTimeFormat(state.locale, { numeric: 'auto' }).format(value, seconds < 60 ? 'second' : seconds < 3600 ? 'minute' : seconds < 86400 ? 'hour' : 'day');
+    };
+    function updateObservationTimes() {
+        for (const label of document.querySelectorAll('[data-observed-at]')) {
+            const value = relativeObservation(Number(label.dataset.observedAt));
+            if (label.textContent !== value) label.textContent = value;
+        }
+    }
+    function renderOutcomeFilters(events) {
+        const counts = AgentUsageMeterActivity.outcomeCounts(events);
+        for (const name of ['all', 'success', 'error', 'unknown', 'other']) {
+            set('outcome-' + name, format(counts[name]));
+            const button = document.querySelector('[data-outcome="' + name + '"]');
+            button.setAttribute('aria-pressed', String(outcome === name));
+        }
+        const track = byId('outcome-distribution'); track.replaceChildren();
+        const labels = { success: 'Successful', error: 'Failed', unknown: 'Unknown', other: 'Other activity' };
+        const label = Object.keys(labels).map(name => t(labels[name]) + ': ' + format(counts[name])).join(' · ');
+        track.title = label; track.setAttribute('aria-label', label);
+        for (const { key, width } of AgentUsageMeterActivity.outcomeSegments(counts)) {
+            const segment = document.createElement('span'); segment.className = 'outcome-segment ' + key;
+            segment.style.width = width + '%'; track.append(segment);
+        }
+    }
+    function renderSessionOverview(events) {
+        const focused = document.activeElement?.closest('#session-rows button')?.dataset.sessionKey;
+        const pageFocus = document.activeElement?.closest('#session-pagination button');
+        const data = AgentUsageMeterActivity.sessionOverview(events, 8, Date.now(), sessionPage);
+        sessionPage = data.page;
+        const { peak, tokenPeak } = data;
+        set('session-coverage', t('{0}-{1} of {2}', format(data.total ? data.offset + 1 : 0), format(data.offset + data.rows.length), format(data.total)));
+        byId('session-pagination').hidden = data.pages <= 1;
+        byId('session-previous').disabled = sessionPage === 0;
+        byId('session-next').disabled = sessionPage + 1 >= data.pages;
+        const pageLabel = t('Page {0} of {1}', format(sessionPage + 1), format(data.pages));
+        if (byId('session-page').textContent !== pageLabel) byId('session-page').textContent = pageLabel;
+        if (pageFocus && (pageFocus.disabled || data.pages <= 1)) {
+            const fallback = data.pages <= 1 ? byId('session') : byId(pageFocus.id === 'session-next' ? 'session-previous' : 'session-next');
+            fallback.focus({ preventScroll: true });
+        }
+        byId('session-empty').hidden = data.rows.length > 0;
+        byId('session-footer').hidden = !data.unassigned && data.pages <= 1;
+        byId('session-unassigned').hidden = !data.unassigned;
+        set('session-unassigned', t('Observations without a session: {0}', format(data.unassigned)));
+        const range = byId('session-time-range'); range.replaceChildren(); range.hidden = !data.rows.length;
+        if (data.start !== undefined) for (const timestamp of [data.start, data.end]) {
+            const label = document.createElement('time'); label.dateTime = new Date(timestamp).toISOString();
+            label.textContent = new Date(timestamp).toLocaleString(state.locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(state.preferences?.timeFormat === '12h' ? { hourCycle: 'h12' } : state.preferences?.timeFormat === '24h' ? { hourCycle: 'h23' } : { hourCycle: state.systemHourCycle || 'h23' }) }); range.append(label);
+        }
+        byId('session-rows').replaceChildren(...data.rows.map(group => {
+            const item = row(['', '', '', format(group.calls), format(group.errors)]);
+            const select = document.createElement('button'); select.type = 'button'; select.className = 'session-select';
+            select.textContent = providerName(group.adapter) + ' · ' + group.session.slice(0, 8); select.title = providerName(group.adapter) + ' · ' + group.session;
+            select.dataset.sessionKey = group.key;
+            const seen = document.createElement('small'); seen.className = 'session-seen'; seen.dataset.observedAt = String(group.last); seen.textContent = relativeObservation(group.last); seen.title = t('Last seen') + ': ' + new Date(group.last).toLocaleString(state.locale);
+            const identity = document.createElement('div'); identity.className = 'session-lines'; identity.append(select, seen);
+            item.cells[0].append(identity);
+            const chart = svgNode('svg', { viewBox: '0 0 280 32', preserveAspectRatio: 'none', class: 'session-timeline', role: 'img', tabindex: '0', 'aria-label': t('Observed activity') + ': ' + format(group.observations) + ' · ' + new Date(group.first).toLocaleString(state.locale) + ' - ' + new Date(group.last).toLocaleString(state.locale) });
+            chart.append(svgNode('line', { x1: 0, x2: 280, y1: 31, y2: 31, class: 'session-baseline' }));
+            for (const x of [0.5, 279.5]) chart.append(svgNode('line', { x1: x, x2: x, y1: 26, y2: 31, class: 'session-axis-mark', 'vector-effect': 'non-scaling-stroke' }));
+            group.buckets.forEach((bucket, index) => {
+                if (!bucket.count) return;
+                const height = Math.max(2, 28 * bucket.count / peak);
+                const bar = svgNode('rect', { x: index * 8.75 + 1, y: 31 - height, width: 6.75, height, rx: 1, class: 'session-bar' });
+                bar.append(svgNode('title', {}, new Date(bucket.start).toLocaleString(state.locale) + ' - ' + new Date(Math.min(bucket.end, data.end)).toLocaleTimeString(state.locale) + ' · ' + t('Observations') + ': ' + format(bucket.count) + ' · ' + t('Errors') + ': ' + format(bucket.errors)));
+                chart.append(bar);
+                if (bucket.errors) {
+                    const height = Math.max(1, 28 * bucket.errors / peak);
+                    const failures = svgNode('rect', { x: index * 8.75 + 1, y: 31 - height, width: 6.75, height, rx: 1, class: 'session-bar error' });
+                    failures.append(svgNode('title', {}, new Date(bucket.start).toLocaleString(state.locale) + ' · ' + t('Errors') + ': ' + format(bucket.errors)));
+                    chart.append(failures);
+                }
+            });
+            item.cells[1].append(chart);
+            const reading = document.createElement('span'); reading.className = 'session-token-reading';
+            reading.textContent = group.tokens === undefined ? '—' : compact(group.input) + ' / ' + compact(group.output);
+            const meter = document.createElement('div'); meter.className = 'session-token-meter'; meter.setAttribute('aria-hidden', 'true');
+            for (const name of ['input', 'output']) { const segment = document.createElement('span'); segment.className = name; segment.style.width = (group.tokens === undefined ? 0 : 100 * group[name] / tokenPeak) + '%'; meter.append(segment); }
+            const tokens = document.createElement('div'); tokens.className = 'session-lines'; tokens.append(reading, meter);
+            item.cells[2].append(tokens); item.cells[2].tabIndex = 0;
+            item.cells[2].title = t('Input tokens') + ': ' + format(group.input) + ' · ' + t('Output tokens') + ': ' + format(group.output) + ' · ' + t('{0} of {1} responses', format(group.measured), format(group.responses));
+            if (group.errors) item.cells[4].classList.add('session-errors');
+            return item;
+        }));
+        if (focused) [...byId('session-rows').querySelectorAll('button')].find(button => button.dataset.sessionKey === focused)?.focus({ preventScroll: true });
+    }
+    function renderCollectionFreshness() {
+        const activity = AgentUsageMeterActivity.collectionActivity(state.events);
+        const configured = { codex: state.setup?.managed, copilot: state.assistantSetup?.managed, claude: state.claudeSetup?.configured, cursor: state.cursorSetup?.configured };
+        const relevant = activity.filter(group => group.observations || configured[group.adapter] || providerRunning(group.adapter) || state.enabledProviders?.includes(group.adapter));
+        byId('freshness-empty').hidden = relevant.length > 0;
+        const peak = Math.max(1, ...relevant.flatMap(group => group.buckets.map(bucket => bucket.count)));
+        byId('freshness-rows').replaceChildren(...relevant.map(group => {
+            const container = document.createElement('div'); container.className = 'freshness-row'; container.dataset.provider = group.adapter;
+            const header = document.createElement('div'); header.className = 'freshness-heading';
+            const name = document.createElement('strong'); name.textContent = providerName(group.adapter);
+            const status = document.createElement('span'); status.className = 'freshness-status'; status.dataset.running = String(providerRunning(group.adapter));
+            status.textContent = t(providerRunning(group.adapter) ? 'Collecting' : state.enabledProviders?.includes(group.adapter) ? 'Paused' : configured[group.adapter] ? 'Stopped' : 'Not configured'); header.append(name, status);
+            const chart = svgNode('svg', { viewBox: '0 0 288 14', preserveAspectRatio: 'none', class: 'freshness-heatmap', role: 'img', tabindex: '0', 'aria-label': providerName(group.adapter) + ' · ' + t('Last 60 minutes') + ' · ' + t('Observations') + ': ' + format(group.buckets.reduce((sum, bucket) => sum + bucket.count, 0)) });
+            group.buckets.forEach((bucket, index) => {
+                const tile = svgNode('rect', { x: index * 12, y: 0, width: 9, height: 14, rx: 2, class: bucket.count ? 'heat-observed' : 'heat-empty', opacity: bucket.count ? .3 + .7 * bucket.count / peak : 1 });
+                tile.append(svgNode('title', {}, new Date(bucket.start).toLocaleTimeString(state.locale) + ' - ' + new Date(bucket.end).toLocaleTimeString(state.locale) + ' · ' + t('Observations') + ': ' + format(bucket.count))); chart.append(tile);
+            });
+            const seen = document.createElement('span'); seen.className = 'freshness-seen'; if (group.last !== undefined) seen.dataset.observedAt = String(group.last); seen.textContent = relativeObservation(group.last);
+            seen.title = group.last === undefined ? t('No retained activity') : t('Last seen') + ': ' + new Date(group.last).toLocaleString(state.locale);
+            container.append(header, chart, seen); return container;
+        }));
+    }
     const percentage = value => value === undefined ? '—' : format(value) + '%';
     const money = value => value === undefined ? '—' : new Intl.NumberFormat(state.locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value / 1e6);
     const coverage = (samples, responses) => samples ? t('{0} of {1} responses', format(samples), format(responses)) : t('No measured responses');
@@ -486,7 +618,7 @@
         set('cache-ratio', percentage(data.cacheRatio));
         set('cache-coverage', coverage(data.cacheSamples, data.responses));
         set('request-largest', format(data.input.max));
-        set('request-coverage', coverage(data.input.samples, data.responses));
+        set('request-coverage', coverage(data.input.samples, data.responses) + (data.inputs.length ? ' · ' + t('Latest {0} shown', format(data.inputs.length)) : ''));
         set('reported-cost', money(data.costUsdMicros));
         set('cost-coverage', coverage(data.costSamples, data.responses));
         set('compaction-total', format(data.compactionCount));
@@ -690,14 +822,8 @@
         const data = { calls: [], tokens: [], success: [], latency: [], sessions: [], warnings: [] };
         const warningsAvailable = fileWarningsAvailable();
         for (const bucket of buckets) {
-            const calls = bucket.filter(event => event.kind === 'tool'); const known = calls.filter(event => event.outcome !== 'unknown');
-            const measured = bucket.filter(event => event.kind === 'model' && event.inputTokens !== undefined && event.outputTokens !== undefined);
-            const latency = calls.filter(event => event.durationMs !== undefined);
-            data.calls.push(calls.length); data.tokens.push(measured.length ? measured.reduce((n, e) => n + e.inputTokens + e.outputTokens, 0) : null);
-            data.success.push(known.length ? 100 * known.filter(event => event.outcome === 'success').length / known.length : null);
-            data.latency.push(latency.length ? latency.reduce((n, e) => n + e.durationMs, 0) / latency.length : null);
-            data.sessions.push(new Set(bucket.map(sessionKey).filter(Boolean)).size);
-            data.warnings.push(warningsAvailable ? bucket.filter(event => event.kind === 'file' && event.fileCategory === 'sensitive-pattern').length : null);
+            const summary = AgentUsageMeterActivity.usageSummary(bucket, source);
+            for (const key of Object.keys(data)) data[key].push(key === 'warnings' && !warningsAvailable ? null : summary[key] ?? null);
         }
         for (const [key, values] of Object.entries(data)) {
             const max = Math.max(1, ...values.filter(value => value !== null));
@@ -884,13 +1010,33 @@
     }
     document.querySelectorAll('[name=observation]').forEach(input => input.addEventListener('change', updateTargetOptions));
     byId('query').addEventListener('input', () => { save(); render(); });
+    document.querySelectorAll('[data-outcome]').forEach(button => button.addEventListener('click', () => {
+        outcome = button.dataset.outcome; save(); render();
+    }));
+    byId('session-rows').addEventListener('click', event => {
+        const button = event.target.closest('button[data-session-key]'); if (!button) return;
+        session = button.dataset.sessionKey; save(); render();
+    });
     byId('session').addEventListener('change', () => { session = byId('session').value; save(); render(); });
+    for (const [id, delta] of [['session-previous', -1], ['session-next', 1]]) byId(id).addEventListener('click', () => {
+        sessionPage += delta; render();
+    });
+    for (const [id, value] of [['query', ''], ['session', ''], ['source', 'all']]) byId(id + '-clear').addEventListener('click', () => {
+        const control = byId(id); control.value = value;
+        control.dispatchEvent(new Event(id === 'query' ? 'input' : 'change')); control.focus({ preventScroll: true });
+    });
+    function updateFilterResets() {
+        byId('query-clear').hidden = !byId('query').value;
+        byId('session-clear').hidden = !session;
+        byId('source-clear').hidden = source === 'all';
+    }
     const cursorValues = () => ({ path: byId('cursor-config-path').value, files: byId('cursor-files').checked, fileNames: byId('cursor-files').checked && byId('cursor-file-names').checked, domains: byId('cursor-files').checked && byId('cursor-domain-names').checked });
     byId('cursor-files').addEventListener('change', () => { byId('cursor-file-names').disabled = !byId('cursor-files').checked; byId('cursor-domain-names').disabled = !byId('cursor-files').checked; });
-    const settingValues = () => Object.fromEntries(['theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'tableRowLimit', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'cursorPort', 'exportFormat'].map(key => [key, ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
+    const claudeValues = () => ({ path: byId('claude-config-path').value });
+    const settingValues = () => Object.fromEntries([ 'theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'tableRowLimit', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'cursorPort', 'exportFormat'].map(key => [key, ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
     const setupValues = () => { const files = document.querySelector('[name=observation]:checked').value === 'files'; return { path: byId('config-path').value, disableAnalytics: byId('disable-analytics').checked, disableFeedback: byId('disable-feedback').checked, files, fileNames: files && byId('file-names').checked, domains: files && byId('domain-names').checked }; };
     function hasDraft(panel) {
-        const current = panel === 'cursor' ? cursorValues() : panel === 'settings' ? settingValues() : panel === 'codex' ? setupValues() : panel === 'claude' ? { path: byId('claude-config-path').value } : byId('assistant-mode').value;
+        const current = panel === 'cursor' ? cursorValues() : panel === 'settings' ? settingValues() : panel === 'codex' ? setupValues() : panel === 'claude' ? claudeValues() : byId('assistant-mode').value;
         const baseline = panel === 'cursor' ? state.cursorSetup?.baseline || state.cursorSetup?.options : panel === 'settings' ? state.preferences : panel === 'codex' ? state.setup?.baseline || state.setup?.options : panel === 'claude' ? state.claudeSetup?.baseline || state.claudeSetup?.options : state.assistantSetup?.mode;
         const dirty = baseline !== undefined && (typeof current === 'string' ? current !== baseline : Object.keys(current).some(key => current[key] !== (['fileNames', 'domains'].includes(key) ? baseline[key] === true : baseline[key])));
         return dirty;
@@ -923,7 +1069,7 @@
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
         if (button.dataset.targetFocus) { const cursor = source === 'cursor'; targetFocus = (cursor ? 'cursor-' : '') + button.dataset.targetFocus; button.dataset.provider = cursor ? 'cursor' : 'codex'; }
         if (state.settingsOpen) reportDraft('settings'); else if (state.setupTab) reportDraft(state.setupTab);
-        const options = button.dataset.action === 'setup-tab' ? { provider: button.dataset.provider } : button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: { path: byId('claude-config-path').value }, cursor: cursorValues(), mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['cursor-apply', 'cursor-browse'].includes(button.dataset.action) ? cursorValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? { path: byId('claude-config-path').value } : undefined;
+        const options = button.dataset.action === 'setup-tab' ? { provider: button.dataset.provider } : button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: claudeValues(), cursor: cursorValues(), mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['cursor-apply', 'cursor-browse'].includes(button.dataset.action) ? cursorValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? claudeValues() : undefined;
         vscode.postMessage({ type: 'action', action: button.dataset.action, options });
     }));
     let escapeClose;
@@ -961,8 +1107,8 @@
     document.querySelectorAll('button[data-series]').forEach(button => button.addEventListener('click', () => {
         series[button.dataset.series] = !series[button.dataset.series]; save(); renderChart();
     }));
-    setInterval(() => { updateNotice(); if (!document.hidden) updateActiveTimer(); }, 1000);
-    setInterval(() => { if (!document.hidden) { renderChart(); renderSparks(chartEvents); } }, 60000);
+    setInterval(() => { updateNotice(); if (!document.hidden) { updateActiveTimer(); updateObservationTimes(); } }, 1000);
+    setInterval(() => { if (!document.hidden) { renderChart(); renderSparks(chartEvents); renderCollectionFreshness(); } }, 60000);
     document.addEventListener('visibilitychange', () => { updateNotice(); if (!document.hidden) renderChart(); });
     new ResizeObserver(fitPaths).observe(byId('dashboard-content'));
     document.addEventListener('click', event => {

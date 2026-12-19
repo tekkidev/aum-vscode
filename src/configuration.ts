@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { object } from './model';
 import { openRegularFile } from './regular-file';
+import { configurationValue, reconcileAddedHooks } from './configuration-reconciliation';
 
 export interface SetupOptions {
     path: string;
@@ -67,6 +68,7 @@ async function read(path: string): Promise<string | null> {
 async function write(path: string, expected: string | null, text: string | null): Promise<void> {
     if (await read(path) !== expected) { throw new SetupError('Configuration changed while applying settings. Reopen Agent setup before retrying.'); }
     if (text === expected) { return; }
+    if (text !== null && Buffer.byteLength(text) > limit) throw new SetupError('The updated configuration would exceed 64 KiB.');
     if (text === null) { await rm(path); return; }
     const temp = join(dirname(path), `.agent-usage-meter-${randomBytes(16).toString('hex')}.tmp`);
     try {
@@ -115,6 +117,7 @@ async function approvalState(source: string | null): Promise<{ base: string | nu
 async function acceptsFile(file: SavedFile, current: string | null, config: boolean): Promise<boolean> {
     if (current === file.original || file.accepted.includes(digest(current))) return true;
     if (!config) return false;
+    if (typeof file.applied === 'string' && current?.replace(/\r\n/g, '\n').trimEnd() === file.applied.replace(/\r\n/g, '\n').trimEnd()) return true;
     try {
         const state = await approvalState(current);
         if (Object.hasOwn(file, 'applied')) {
@@ -156,8 +159,50 @@ async function preserveApprovalState(target: string | null, current: string | nu
 }
 
 /** Use AST ranges so unrelated settings, ordering and comments keep their text. */
-export async function configureToml(source: string, options: SetupOptions, endpoint: string, token: string): Promise<string> {
-    const { parseTOML } = await import('toml-eslint-parser');
+function managedPaths(options: SetupOptions): string[][] {
+    return tomlTargets(options, '', '').map(target => target.path);
+}
+function tomlLiteral(value: unknown): string {
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+    if (typeof value === 'number') return Number.isNaN(value) ? 'nan' : value === Infinity ? 'inf' : value === -Infinity ? '-inf' : Object.is(value, -0) ? '-0.0' : String(value);
+    if (value instanceof Date) return value.toISOString();
+    if (Array.isArray(value)) return '[' + value.map(tomlLiteral).join(', ') + ']';
+    const record = object(value); if (!record) throw new Error('Unsupported TOML value');
+    return '{ ' + Object.entries(record).map(([key, item]) => JSON.stringify(key) + ' = ' + tomlLiteral(item)).join(', ') + ' }';
+}
+async function rebaseFile(file: SavedFile, current: string | null, config: boolean, options: SetupOptions): Promise<SavedFile | undefined> {
+    if (await acceptsFile(file, current, config)) return file;
+    if (typeof file.applied !== 'string' || !file.accepted.includes(digest(file.applied)) || current === null) return;
+    if (!config) {
+        const original = reconcileAddedHooks(file.original, file.applied, current, ['PostToolUse']);
+        return original === undefined ? undefined : { ...file, original };
+    }
+    try {
+        const { parseTOML, getStaticTOMLValue } = await import('toml-eslint-parser');
+        const expected = getStaticTOMLValue(parseTOML(file.applied));
+        const latest = getStaticTOMLValue(parseTOML(current));
+        const before = getStaticTOMLValue(parseTOML(file.original ?? ''));
+        const paths = managedPaths(options);
+        const registrations = (value: unknown) => Object.fromEntries(Object.entries(object(object(value)?.hooks) ?? {}).filter(([key]) => key !== 'state'));
+        if (!isDeepStrictEqual(registrations(latest), registrations(expected))) return;
+        if (paths.some(path => !isDeepStrictEqual(configurationValue(latest, path), configurationValue(expected, path)))) return;
+        let original = await editToml(current, paths.map(path => {
+            const value = configurationValue(before, path);
+            return { path, ...(value === undefined ? {} : { value: tomlLiteral(value) }) };
+        }));
+        const originalTables = new Set(parseTOML(file.original ?? '').body[0]!.body.filter(node => node.type === 'TOMLTable').map(node => JSON.stringify(node.resolvedKey)));
+        const emptyTables = parseTOML(original).body[0]!.body.filter(node => node.type === 'TOMLTable' && !node.body.length &&
+            !originalTables.has(JSON.stringify(node.resolvedKey)) && paths.some(path => node.resolvedKey.every((part, index) => path[index] === part)));
+        for (const node of emptyTables.reverse()) {
+            if (node.type !== 'TOMLTable') continue;
+            const close = original.indexOf(']', node.key.range[1]);
+            original = original.slice(0, node.range[0]) + original.slice(close + 1);
+        }
+        return { ...file, original };
+    } catch { return; }
+}
+function tomlTargets(options: SetupOptions, endpoint: string, token: string): { path: string[]; value?: string }[] {
     const targets: { path: string[]; value?: string }[] = [
         { path: ['otel', 'exporter'], value: `{ otlp-http = { endpoint = ${JSON.stringify(`${endpoint}/v1/logs`)}, protocol = "json", headers = { Authorization = ${JSON.stringify(`Bearer ${token}`)} } } }` },
         { path: ['otel', 'trace_exporter'], value: '"none"' },
@@ -171,13 +216,28 @@ export async function configureToml(source: string, options: SetupOptions, endpo
     ];
     if (options.disableAnalytics) { targets.push({ path: ['analytics', 'enabled'], value: 'false' }); }
     if (options.disableFeedback) { targets.push({ path: ['feedback', 'enabled'], value: 'false' }); }
+    return targets;
+}
+export async function configureToml(source: string, options: SetupOptions, endpoint: string, token: string): Promise<string> {
+    return editToml(source, tomlTargets(options, endpoint, token));
+}
+async function editToml(source: string, targets: { path: string[]; value?: string }[]): Promise<string> {
+    const { parseTOML } = await import('toml-eslint-parser');
     const prefix = (a: string[], b: string[]) => b.length <= a.length && b.every((part, i) => a[i] === part);
     try {
         const ast = parseTOML(source);
         const edits: { start: number; end: number; text: string }[] = [];
         const sections = new Map<string, number>();
         const newline = source.includes('\r\n') ? '\r\n' : '\n';
-        const remove = (range: [number, number]) => edits.push({ start: range[0], end: range[1], text: '' });
+        const remove = (range: [number, number]) => {
+            let [start, end] = range;
+            const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+            const lineEnd = source.indexOf('\n', end);
+            if (/^[ \t]*$/.test(source.slice(lineStart, start)) && /^[ \t\r]*$/.test(source.slice(end, lineEnd < 0 ? source.length : lineEnd))) {
+                start = lineStart; end = lineEnd < 0 ? source.length : lineEnd + 1;
+            }
+            edits.push({ start, end, text: '' });
+        };
         const visit = (node: (typeof ast.body)[0]['body'][number], parent: string[] = []) => {
             if (node.type === 'TOMLTable') {
                 const path = node.resolvedKey;
@@ -331,7 +391,7 @@ export class CodexConfiguration {
         let conflict = false; let collectionConflict = false; let hook: 'installed' | 'missing' | 'disabled' | 'changed' = saved.options.files ? 'missing' : 'disabled';
         for (const [i, file] of saved.files.entries()) {
             const current = await read(file.path);
-            if (!await acceptsFile(file, current, i === 0)) {
+            if (!await rebaseFile(file, current, i === 0, saved.options)) {
                 conflict = true;
                 if (i !== 0 || !await acceptsCollection(file, current, saved.options)) collectionConflict = true;
             }
@@ -362,10 +422,10 @@ export class CodexConfiguration {
             const existingHook = !options.files && previous?.files.length !== 2 && hasHook(hookDocument(await read(hookPath)).list, hookCommand);
             if (options.files || previous?.files.length === 2 || existingHook) { paths.push(hookPath); }
             const before = [configBefore, ...(paths.length === 2 ? [await read(hookPath)] : [])];
-            const files = paths.map((path, i): SavedFile => previous?.files[i] ?? { path, original: before[i]!, accepted: [] });
-            for (const [i, file] of files.entries()) {
-                if (!await acceptsFile(file, before[i]!, i === 0)) { throw new SetupError('Configuration changed outside Agent Usage Meter. No settings were overwritten. Reconcile those changes before updating or restoring.'); }
-            }
+            let files = paths.map((path, i): SavedFile => previous?.files[i] ?? { path, original: before[i]!, accepted: [] });
+            const rebased = await Promise.all(files.map((file, i) => rebaseFile(file, before[i]!, i === 0, previous?.options ?? options)));
+            if (rebased.some(file => !file)) throw new SetupError('Configuration changed outside Agent Usage Meter. No settings were overwritten. Reconcile those changes before updating or restoring.');
+            files = rebased as SavedFile[];
             const after: (string | null)[] = [await configureToml(files[0]!.original ?? '', options, endpoint, token)];
             if (files[1]) { after.push(options.files ? configureHooks(files[1].original, hookCommand) : removeHook(files[1].original, hookCommand)); }
             after[0] = await preserveApprovalState(after[0]!, before[0]!, files[1] ? changedHookApprovals(hookPath, before[1]!, after[1]!) : undefined);
@@ -400,10 +460,9 @@ export class CodexConfiguration {
             const saved = await this.backup();
             if (!saved) { return; }
             const before = await Promise.all(saved.files.map(file => read(file.path)));
-            for (const [i, file] of saved.files.entries()) {
-                if (!await acceptsFile(file, before[i]!, i === 0)) { throw new SetupError('Configuration changed outside Agent Usage Meter. Restore was cancelled to preserve your edits.'); }
-            }
-            const after = saved.files.map(file => file.original);
+            const rebased = await Promise.all(saved.files.map((file, i) => rebaseFile(file, before[i]!, i === 0, saved.options)));
+            if (rebased.some(file => !file)) throw new SetupError('Configuration changed outside Agent Usage Meter. Restore was cancelled to preserve your edits.');
+            const after = (rebased as SavedFile[]).map(file => file.original);
             after[0] = await preserveApprovalState(after[0]!, before[0]!, saved.files[1] ? changedHookApprovals(saved.files[1].path, before[1]!, after[1]!) : undefined);
             await writeFiles(saved.files.map((file, i) => ({ path: file.path, before: before[i]!, after: after[i]! })),
                 () => withSecretStorage(() => this.secrets.delete(key)));
@@ -411,7 +470,7 @@ export class CodexConfiguration {
     }
 }
 
-export { read as readConfiguration, write as writeConfiguration };
+export { read as readConfiguration, write as writeConfiguration, writeFiles as writeConfigurationFiles };
 export async function withConfigurationLock<T>(directory: string, run: () => Promise<T>): Promise<T> {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const lockPath = join(directory, '.agent-usage-meter-config.lock');

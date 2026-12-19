@@ -120,10 +120,14 @@ async function main() {
         };
         const openProvider = async selected => {
             if (!await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('nav [data-action=setup]'));
+            await dashboard.locator('#agent-setup-panel').waitFor({ state: 'visible' });
             await clickAndSettle(dashboard.locator('#provider-tab-' + selected));
             await dashboard.locator(selected === 'codex' ? '#setup-panel' : selected === 'claude' ? '#claude-panel' : selected === 'cursor' ? '#cursor-panel' : '#assistant-panel').waitFor({ state: 'visible' });
         };
-        const showDashboard = async () => { if (await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('[data-action=setup-close]')); };
+        const showDashboard = async () => {
+            if (await dashboard.locator('#agent-setup-panel').isVisible()) await clickAndSettle(dashboard.locator('[data-action=setup-close]'));
+            await dashboard.locator('#agent-setup-panel').waitFor({ state: 'hidden' });
+        };
         await dashboard.locator('.header-actions [data-action=settings]').click();
         await dashboard.locator('#settings-panel').waitFor({ state: 'visible' });
         await dashboard.locator('#setting-theme').selectOption('light');
@@ -196,6 +200,12 @@ async function main() {
             await dashboard.locator('#receiver-toggle').click();
             await dashboard.locator('#receiver-label').filter({ hasText: 'Stop collection' }).waitFor({ state: 'visible' });
             assert.equal(await readFile(config, 'utf8'), changedModel, 'Resuming collection preserves unrelated model edits.');
+            if (versionAtLeast(manifest.version, '0.1.5')) {
+                await openProvider('codex');
+                assert.equal(await dashboard.locator('#setup-restore').isEnabled(), true, 'Unrelated edits must not disable restoration.');
+                assert.equal(await dashboard.locator('#hook-toggle').isEnabled(), true, 'Unrelated edits must not disable hook controls.');
+                await showDashboard();
+            }
             await writeFile(config, applied);
         } else {
             await dashboard.locator('#receiver-toggle').click();
@@ -435,7 +445,7 @@ async function main() {
         // Configure the third provider alongside the other two, using only synthetic user files.
         const claudeConfig = join(directory, 'claude-user', 'settings.json');
         await mkdir(dirname(claudeConfig), { recursive: true });
-        const claudeOriginal = JSON.stringify({ permissions: { deny: ['Read(.env)'] }, env: { SYNTHETIC_SETTING: 'preserve' } }, null, 4);
+        let claudeOriginal = JSON.stringify({ permissions: { deny: ['Read(.env)'] }, env: { SYNTHETIC_SETTING: 'preserve' } }, null, 4);
         await writeFile(claudeConfig, claudeOriginal);
         await openProvider('codex'); await applyCodingAgent();
         await openProvider('copilot'); await dashboard.locator('#assistant-mode').selectOption('editor'); await dashboard.locator('#assistant-apply').click();
@@ -464,11 +474,37 @@ async function main() {
         assert.match(await dashboard.locator('#live-details').innerText(), /Claude Code · 4 retained events/);
         await dashboard.locator('#source').selectOption('all'); assert.equal(await dashboard.locator('#split-calls .provider-measurement').count(), 3);
         await delay(1800); assert.ok(!(await readFile(historyPath)).includes(Buffer.from('SYNTHETIC_PRIVATE')));
+        if (versionAtLeast(manifest.version, '0.1.5')) {
+            const summary = page.locator('.statusbar-item').filter({ hasText: /AUM/ }).first();
+            await summary.waitFor({ state: 'visible' }); assert.match(await summary.innerText(), /tokens|calls/);
+            await summary.hover();
+            const statusHover = page.locator('.monaco-hover').filter({ hasText: 'Activity across all sources' });
+            await statusHover.waitFor({ state: 'visible' });
+            assert.ok(await statusHover.locator('table').count() >= 2, 'Native status hover separates provider measurements into tables.');
+            assert.match(await statusHover.innerText(), /Measured responses/);
+            assert.equal((await fetch('http://127.0.0.1:' + port + '/v1/logs', { method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(envelope([log('codex.sse_event', { kind: 'response.completed', input_token_count: 0, output_token_count: 0 })])) })).status, 200);
+            await delay(500); assert.equal(await statusHover.isVisible(), true, 'Live updates preserve the status hover while its item is hovered.');
+            assert.equal(await statusHover.getByRole('link').count(), 0);
+            assert.equal(await statusHover.locator('em').count(), 0);
+            assert.ok((await statusHover.innerText()).trim().endsWith('Activity across all sources'));
+            assert.equal(await statusHover.locator('hr').count(), 0);
+            await statusHover.screenshot({ path: join(tmpdir(), 'agent-usage-meter-status.png') });
+            await summary.click();
+            await dashboard.locator('#calls').waitFor({ state: 'visible' });
+            await page.mouse.move(0, 0);
+            const externallyEdited = JSON.parse(await readFile(claudeConfig, 'utf8'));
+            externallyEdited.permissions.allow = ['Read(src/)']; externallyEdited.env.SYNTHETIC_SETTING = 'updated';
+            await writeFile(claudeConfig, JSON.stringify(externallyEdited));
+            const restoredClaude = JSON.parse(claudeOriginal); restoredClaude.permissions.allow = ['Read(src/)']; restoredClaude.env.SYNTHETIC_SETTING = 'updated';
+            claudeOriginal = JSON.stringify(restoredClaude, null, 2) + '\n';
+            await openProvider('claude');
+            assert.equal(await dashboard.locator('#claude-restore').isEnabled(), true, 'Unrelated Claude settings must not disable restoration.');
+        }
         if (manifest.contributes.configuration.properties['agent-usage-meter.cursorPort']) {
             // Exercise the fourth provider through the real dashboard and packaged helper.
             const cursorConfig = join(directory, 'cursor-user', 'hooks.json');
             await mkdir(dirname(cursorConfig), { recursive: true });
-            const cursorOriginal = '{"version":1,"hooks":{"stop":[{"command":"synthetic-existing-hook"}]}}\n';
+            let cursorOriginal = '{"version":1,"hooks":{"stop":[{"command":"synthetic-existing-hook"}]}}\n';
             await writeFile(cursorConfig, cursorOriginal);
             await openProvider('cursor'); await dashboard.locator('#cursor-config-path').fill(cursorConfig);
             await dashboard.locator('#cursor-files').check(); await dashboard.locator('#cursor-file-names').check(); await dashboard.locator('#cursor-domain-names').check();
@@ -501,7 +537,14 @@ async function main() {
             await dashboard.locator('#cursor-apply').click(); await dashboard.locator('#provider-status-cursor').filter({ hasText: 'Collecting' }).waitFor({ state: 'attached' });
             await invokeCursor({ ...payload, tool_use_id: 'synthetic-cursor-second' });
             await showDashboard(); await dashboard.locator('#source').selectOption('cursor'); await dashboard.locator('#calls').filter({ hasText: /^2$/ }).waitFor({ state: 'visible' });
-            await openProvider('cursor'); await dashboard.locator('#cursor-file-names').uncheck(); await dashboard.locator('#cursor-domain-names').uncheck(); await dashboard.locator('#cursor-apply').click();
+            if (versionAtLeast(manifest.version, '0.1.5')) {
+                const editedHooks = JSON.parse(await readFile(cursorConfig, 'utf8')); editedHooks.custom = 'preserve';
+                await writeFile(cursorConfig, JSON.stringify(editedHooks));
+                cursorOriginal = JSON.stringify({ ...JSON.parse(cursorOriginal), custom: 'preserve' }, null, 2) + '\n';
+            }
+            await openProvider('cursor');
+            assert.equal(await dashboard.locator('#cursor-restore').isEnabled(), true);
+            await dashboard.locator('#cursor-file-names').uncheck(); await dashboard.locator('#cursor-domain-names').uncheck(); await dashboard.locator('#cursor-apply').click();
             await dashboard.locator('#cursor-file-names').waitFor({ state: 'visible' });
             await showDashboard(); await dashboard.locator('#source').selectOption('cursor');
             assert.equal(await dashboard.locator('#targets .path-label').count(), 0);

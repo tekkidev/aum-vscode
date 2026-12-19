@@ -44,3 +44,9 @@ test('all requested languages have complete matching catalogues, placeholders an
     assert.equal(localeFor('system', 'pt-PT'), 'pt-br'); assert.equal(localeFor('system', 'zh-TW'), 'en'); assert.equal(localeFor('system', 'nb-NO'), 'nb'); assert.equal(localeFor('system', 'no-NO'), 'nb'); assert.equal(localeFor('system', 'fr-FR'), 'fr');
     assert.deepEqual(await loadTranslations(resolve(__dirname, '..'), '../../private'), {});
 });
+
+test('existing profiles retain their other settings when defaults are added', () => {
+    const old = { theme: 'light', port: 4937, maxEvents: 2000 };
+    const restored = readPreferences((key, fallback) => Object.hasOwn(old, key) ? old[key] : fallback);
+    assert.equal(restored.theme, 'light'); assert.equal(restored.port, 4937); assert.equal(restored.maxEvents, 2000);
+});
