@@ -1,6 +1,6 @@
 # Contributing
 
-Use Node.js 22.13 or later in the 22.x release line and npm. The build generates `media/activity-data.js` from `src/activity.ts` and bundles
+Use Node.js 22.24 or later in the 22.x release line and npm. The build generates `media/activity-data.js` from `src/activity.ts` and bundles
 the TOML parser, sql.js with its local WebAssembly binary,
 and selected icon assets. JavaScript bundles are minified, with legal comments and
 third-party license notices preserved. No native SQLite compiler or external
