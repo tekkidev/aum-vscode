@@ -269,14 +269,14 @@
     "eslint": "10.17.0",
     "globals": "17.15.0",
     "ovsx": "1.5.0",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "sql.js": "1.17.0",
     "toml-eslint-parser": "1.0.3",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "@vscode/vsce@4.1.1": {
-      "minimatch": "11.0.12"
+      "minimatch": "11.0.19"
     }
   },
   "icon": "media/icon.png",
