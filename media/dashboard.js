@@ -12,7 +12,12 @@
     };
     const set = (id, value) => {
         const element = byId(id); const text = typeof value === 'string' ? t(value) : value;
-        if (id.endsWith('-restart') || id === 'notice-text') {
+        if (id === 'codex-hook-consent') {
+            element.replaceChildren(...String(text ?? '').split(/(\{0\})/).map(part => {
+                if (part !== '{0}') return document.createTextNode(part);
+                const strong = document.createElement('strong'); strong.textContent = t('Also observe supported tool targets'); return strong;
+            }));
+        } else if (id.endsWith('-restart') || id === 'notice-text') {
             const emphasis = /^(?:Ctrl\+Shift\+P|Cmd\+Shift\+P|Developer: Reload Window)$/;
             element.replaceChildren(...String(text ?? '').split(/(Ctrl\+Shift\+P|Cmd\+Shift\+P|Developer: Reload Window)/).map(part => {
                 if (!emphasis.test(part)) return document.createTextNode(part);
@@ -38,6 +43,7 @@
             if (label === source) for (const suffix of [' details', ' by source', ' in the last 15 minutes']) if (source.endsWith(suffix)) label = t('{0}' + suffix, t(source.slice(0, -suffix.length)));
             node.setAttribute(attr, label);
         }
+        set('codex-hook-consent', "Applying settings installs the file-observation hook if {0} is selected. This adds a PostToolUse helper to hooks.json beside config.toml and requires Node.js 20+ and hook review and trust in Codex. It does not inspect shell-internal access or block tools.");
         document.documentElement.lang = state.locale || 'en';
     }
     const format = value => value === undefined ? '—' : value.toLocaleString(state.locale,  { maximumFractionDigits: 1 });
@@ -111,6 +117,8 @@
         if (!options.hourCycle && ['h12', 'h23'].includes(state.systemHourCycle)) options.hourCycle = state.systemHourCycle;
         return new Date(timestamp).toLocaleTimeString(state.locale, options);
     }
+    let modelRanking = preferences.modelRanking === 'responses' ? 'responses' : 'tokens';
+    let rankingLoaded = false;
     let chartEvents = [];
     let chartFocusTime;
     let chartMinutes = [15, 30, 60].includes(preferences.chartMinutes) ? preferences.chartMinutes : 15;
@@ -129,7 +137,7 @@
     const sessionKey = event => event.session ? JSON.stringify([event.adapter, event.session]) : '';
     const latencyText = value => value === undefined ? '—' : value >= 3600000 ? format(value / 3600000) + ' h' : value >= 60000 ? format(value / 60000) + ' min' : value >= 1000 ? format(value / 1000) + ' s' : format(value) + ' ms';
     const metricText = (key, value) => value === undefined ? '—' : key === 'latency' ? latencyText(value) : key === 'success' ? format(value) + '%' : compact(value);
-    const save = () => vscode.setState({ query: byId('query').value, session, source, chartMinutes, series, outcome });
+    const save = () => vscode.setState({ query: byId('query').value, session, source, chartMinutes, series, outcome, modelRanking });
     function row(values) {
         const tr = document.createElement('tr');
         for (const value of values) { const td = document.createElement('td'); td.textContent = value; tr.append(td); }
@@ -180,6 +188,8 @@
     function render() {
         hidePathTooltip();
         localizeStatic();
+        if (!rankingLoaded && ['tokens', 'responses'].includes(state.modelRanking)) { modelRanking = state.modelRanking; rankingLoaded = true; }
+        byId('ranking-metric').value = modelRanking;
         const resetDraft = draftRevision !== state.draftRevision; draftRevision = state.draftRevision;
         byId('about-panel').hidden = !state.aboutOpen;
         byId('dashboard-content').hidden = !!(state.aboutOpen || state.settingsOpen || state.setupTab);
@@ -229,6 +239,9 @@
             if (state.settingsOpen && (!settingsWereOpen || resetDraft)) for (const [key, value] of Object.entries(settings)) { const field = byId('setting-' + key); if (field) { if (field.type === 'checkbox') field.checked = !!value; else field.value = String(value); } }
             if (!state.settingsOpen) byId('setting-exportFormat').value = settings.exportFormat || 'json';
             previousSettings = settings;
+            const eventLimit = byId('setting-maxEvents');
+            byId('event-limit-range').textContent = '(' + format(Number(eventLimit.min)) + '-' + format(Number(eventLimit.max)) + ')';
+            if (eventLimit.validity.valid) eventLimit.removeAttribute('aria-invalid');
             set('retention-note', settings.retentionDays ? t('Local history: {0}. Event limit: {1}. Clear history requires confirmation. Existing exports and agent source files are kept.', t(settings.retentionDays + (settings.retentionDays === 1 ? ' day in SQLite' : ' days in SQLite')), settings.maxEvents.toLocaleString(state.locale)) : t('Memory-only history: up to 24 hours and {0} events. Closing the extension host clears it.', settings.maxEvents.toLocaleString(state.locale)));
         }
         byId('settings-panel').hidden = !state.settingsOpen; settingsWereOpen = !!state.settingsOpen;
@@ -360,6 +373,7 @@
         set('file-detail', summary.warnings === undefined ? 'Not reported by this source' : t('{0} target observations', summary.targets.toLocaleString(state.locale)));
         renderSplits(events);
         const diagnostics = renderDiagnostics(events);
+        renderModelRanking(diagnostics.models);
         const groups = new Map();
         for (const event of tools) {
             const name = event.tool || '(unspecified)';
@@ -498,6 +512,23 @@
         if (focusedObservation) { const row = [...byId('recent').rows].find(row => row.dataset.observationId === focusedObservation); if (row) { row.tabIndex = -1; row.focus({ preventScroll: true }); } }
         renderTraces(); renderChart(events); fitPaths(); updateCopyFeedback();
     }
+    function renderModelRanking(models) {
+        const focusedModel = byId('model-ranking').contains(document.activeElement) ? document.activeElement.dataset.modelKey : undefined;
+        const ranked = models.map(model => ({ ...model, value: modelRanking === 'responses' ? model.responses : model.inputTokens === undefined || model.outputTokens === undefined ? undefined : Number.isSafeInteger(model.inputTokens + model.outputTokens) ? model.inputTokens + model.outputTokens : undefined }));
+        ranked.sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || a.adapter.localeCompare(b.adapter) || (a.model || '').localeCompare(b.model || ''));
+        const top = ranked.slice(0, 10), max = Math.max(1, ...top.map(model => model.value ?? 0));
+        byId('model-ranking').replaceChildren(...top.map(model => {
+            const item = document.createElement('li'); const heading = document.createElement('div'); heading.className = 'ranking-heading';
+            const name = document.createElement('span'); name.textContent = providerName(model.adapter) + ' · ' + (model.model || t('(unspecified)'));
+            const reading = document.createElement('span'); reading.textContent = format(model.value); heading.append(name, reading);
+            const track = document.createElement('span'); track.className = 'ranking-track'; const fill = document.createElement('span'); fill.style.width = ((model.value ?? 0) / max * 100) + '%'; track.append(fill);
+            item.dataset.modelKey = JSON.stringify([model.adapter, model.model || '']);
+            item.tabIndex = 0; item.title = name.textContent + ' · ' + t(modelRanking === 'tokens' ? 'Measured tokens' : 'Responses') + ': ' + format(model.value) + ' · ' + t('{0} of {1} responses', format(model.measuredResponses), format(model.responses)); item.setAttribute('aria-label', item.title);
+            item.append(heading, track); return item;
+        }));
+        if (focusedModel) [...byId('model-ranking').children].find(item => item.dataset.modelKey === focusedModel)?.focus({ preventScroll: true });
+        set('ranking-detail', models.length ? 'Top models in the current filters. Missing token measurements stay unknown.' : 'No measured responses');
+    }
     const relativeObservation = timestamp => {
         if (timestamp === undefined) return t('No retained activity');
         const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
@@ -518,7 +549,7 @@
             button.setAttribute('aria-pressed', String(outcome === name));
         }
         const track = byId('outcome-distribution'); track.replaceChildren();
-        const labels = { success: 'Successful', error: 'Failed', unknown: 'Unknown', other: 'Other activity' };
+        const labels = { success: 'Successful', error: 'Failed', unknown: 'Unknown', other: 'Other' };
         const label = Object.keys(labels).map(name => t(labels[name]) + ': ' + format(counts[name])).join(' · ');
         track.title = label; track.setAttribute('aria-label', label);
         for (const { key, width } of AgentUsageMeterActivity.outcomeSegments(counts)) {
@@ -1033,6 +1064,10 @@
     const cursorValues = () => ({ path: byId('cursor-config-path').value, files: byId('cursor-files').checked, fileNames: byId('cursor-files').checked && byId('cursor-file-names').checked, domains: byId('cursor-files').checked && byId('cursor-domain-names').checked });
     byId('cursor-files').addEventListener('change', () => { byId('cursor-file-names').disabled = !byId('cursor-files').checked; byId('cursor-domain-names').disabled = !byId('cursor-files').checked; });
     const claudeValues = () => ({ path: byId('claude-config-path').value });
+    byId('setting-maxEvents').addEventListener('invalid', () => byId('setting-maxEvents').setAttribute('aria-invalid', 'true'));
+    byId('setting-maxEvents').addEventListener('input', () => {
+        if (byId('setting-maxEvents').validity.valid) byId('setting-maxEvents').removeAttribute('aria-invalid');
+    });
     const settingValues = () => Object.fromEntries([ 'theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'tableRowLimit', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'cursorPort', 'exportFormat'].map(key => [key, ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
     const setupValues = () => { const files = document.querySelector('[name=observation]:checked').value === 'files'; return { path: byId('config-path').value, disableAnalytics: byId('disable-analytics').checked, disableFeedback: byId('disable-feedback').checked, files, fileNames: files && byId('file-names').checked, domains: files && byId('domain-names').checked }; };
     function hasDraft(panel) {
@@ -1067,6 +1102,7 @@
         for (const event of ['input', 'change']) byId(id).addEventListener(event, () => reportDraft(panel));
     }
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
+        if (button.dataset.action === 'settings-apply' && !byId('setting-maxEvents').reportValidity()) return;
         if (button.dataset.targetFocus) { const cursor = source === 'cursor'; targetFocus = (cursor ? 'cursor-' : '') + button.dataset.targetFocus; button.dataset.provider = cursor ? 'cursor' : 'codex'; }
         if (state.settingsOpen) reportDraft('settings'); else if (state.setupTab) reportDraft(state.setupTab);
         const options = button.dataset.action === 'setup-tab' ? { provider: button.dataset.provider } : button.dataset.action === 'settings-apply' ? settingValues() : button.dataset.action === 'export' ? { format: state.preferences?.exportFormat || 'json' } : ['provider-toggle', 'toggle'].includes(button.dataset.action) ? { provider: button.dataset.provider, setup: setupValues(), claude: claudeValues(), cursor: cursorValues(), mode: byId('assistant-mode').value } : button.dataset.action === 'assistant-apply' ? { mode: byId('assistant-mode').value } : ['setup-apply', 'setup-browse', 'hook-toggle'].includes(button.dataset.action) ? setupValues() : ['cursor-apply', 'cursor-browse'].includes(button.dataset.action) ? cursorValues() : ['claude-apply', 'claude-browse'].includes(button.dataset.action) ? claudeValues() : undefined;
@@ -1103,6 +1139,7 @@
         state = event.data; localizeStatic(); render();
     });
     byId('source').addEventListener('change', () => { source = byId('source').value; session = ''; save(); render(); });
+    byId('ranking-metric').addEventListener('change', () => { modelRanking = byId('ranking-metric').value; rankingLoaded = true; save(); render(); vscode.postMessage({ type: 'action', action: 'model-ranking', options: { metric: modelRanking } }); });
     byId('chart-window').addEventListener('change', () => { chartMinutes = Number(byId('chart-window').value); save(); renderChart(); vscode.postMessage({ type: 'action', action: 'chart-window', options: { minutes: chartMinutes } }); });
     document.querySelectorAll('button[data-series]').forEach(button => button.addEventListener('click', () => {
         series[button.dataset.series] = !series[button.dataset.series]; save(); renderChart();
@@ -1150,7 +1187,12 @@
         const show = open => {
             clearTimeout(closeTimer);
             body.hidden = !open; button.setAttribute('aria-expanded', String(open));
-            if (open) { info.classList.remove('align-start'); if (body.getBoundingClientRect().left < 12) info.classList.add('align-start'); }
+            if (open) {
+                info.classList.remove('align-start', 'align-above');
+                if (body.getBoundingClientRect().left < 12) info.classList.add('align-start');
+                const popup = body.getBoundingClientRect(), trigger = button.getBoundingClientRect();
+                if (popup.bottom > innerHeight - 12 && trigger.top >= popup.height + 12) info.classList.add('align-above');
+            }
         };
         button.addEventListener('click', () => { pinned = !pinned; show(pinned); });
         info.addEventListener('pointerenter', () => show(true));

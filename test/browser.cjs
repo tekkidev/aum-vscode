@@ -10,6 +10,7 @@ const { chromium } = require('playwright-core');
 const { dashboardHtml } = require('../out/dashboard');
 const { targetPathDetails } = require('../out/target-path');
 const { demoEvents, screenshotEvents } = require('./demo.cjs');
+const { testModelRanking } = require('./model-ranking-browser.cjs');
 
 async function main() {
     const server = createServer(async (req, res) => {
@@ -35,6 +36,7 @@ async function main() {
             window.acquireVsCodeApi = () => ({ postMessage: message => { window.messages.push(message); if (['about', 'about-close'].includes(message.action)) window.postMessage({ ...window.latestSyntheticState, aboutOpen: message.action === 'about', settingsOpen: false, setupTab: undefined }, location.origin); }, getState: () => state, setState: value => { state = value; window.savedViewState = value; } });
         });
         const html = dashboardHtml({ css: origin + '/dashboard.css', js: origin + '/dashboard.js', chartjs: origin + '/activity-data.js', version: require('../package.json').version, cspSource: origin, nonce: 'synthetic-nonce' });
+        await testModelRanking({ browser, html, origin });
         // Keep icons bounded before the webview stylesheet arrives.
         const startup = await browser.newPage({ viewport: { width: 1200, height: 900 }, javaScriptEnabled: false });
         let releaseStyles;
@@ -77,6 +79,14 @@ async function main() {
                 assert.equal(await status.evaluate(node => node.closest('.hook-card') === null), true, 'Integration status is separate from hook status.');
                 for (const width of [390, 1400]) {
                     await page.setViewportSize({ width, height: 1100 });
+                    if (provider === 'codex') {
+                        const emphasis = await page.locator('#codex-hook-consent strong').evaluate(node => {
+                            const inline = getComputedStyle(node); const paragraph = getComputedStyle(node.parentElement);
+                            return { inline: [inline.fontSize, inline.fontFamily, inline.lineHeight], paragraph: [paragraph.fontSize, paragraph.fontFamily, paragraph.lineHeight], weight: Number(inline.fontWeight) };
+                        });
+                        assert.deepEqual(emphasis.inline, emphasis.paragraph, 'The option label keeps the paragraph font in ' + theme + ' at ' + width + 'px.');
+                        assert.ok(emphasis.weight >= 600, 'The option label remains bold.');
+                    }
                     const panel = status.locator('..');
                     assert.equal(await panel.evaluate(node => node.scrollWidth > node.clientWidth), false, provider + ' setup fits at ' + width + 'px.');
                     const restoration = panel.locator('fieldset.setup-restoration');
@@ -133,6 +143,7 @@ async function main() {
         assert.equal(await page.locator('#outcome-unknown').innerText(), '1');
         assert.equal(await page.locator('#outcome-success').innerText(), '3');
         assert.equal(await page.locator('#outcome-other').innerText(), '1');
+        assert.equal(await page.locator('[data-outcome=other] span').innerText(), 'Other');
         const categoryCount = await page.locator('[data-outcome]:not([data-outcome=all]) strong').allTextContents();
         assert.equal(categoryCount.reduce((sum, value) => sum + Number(value), 0), 7);
         const baseline = await page.locator('.session-timeline').first().evaluate(node => node.getBoundingClientRect().y + Number(node.querySelector('.session-baseline').getAttribute('y1')) / 32 * node.getBoundingClientRect().height);
@@ -269,11 +280,18 @@ async function main() {
         for (const theme of ['dark', 'light']) {
             await notify({ ...overviewState, preferences: { ...overviewState.preferences, theme } });
             assert.equal(await page.locator('#outcome-filter-label').innerText(), 'Filter by outcome');
+            const outcomeFonts = await page.evaluate(() => {
+                const reference = getComputedStyle(document.getElementById('chart-window')).fontSize;
+                const values = [...document.querySelectorAll('.outcome-buttons button, .outcome-buttons strong')].map(node => getComputedStyle(node).fontSize);
+                return { reference, values };
+            });
+            assert.ok(outcomeFonts.values.every(size => size === outcomeFonts.reference), 'Outcome labels and counts match the chart dropdown text size.');
             const controlBox = await page.locator('.outcome-controls').boundingBox(), barBox = await page.locator('#outcome-distribution').boundingBox();
             const buttonsBox = await page.locator('.outcome-buttons').boundingBox();
             assert.ok(barBox.x >= buttonsBox.x + buttonsBox.width && barBox.x - buttonsBox.x - buttonsBox.width <= 16, 'The distribution starts after the filters.');
             assert.ok(Math.abs(barBox.x + barBox.width - controlBox.x - controlBox.width) < 1, 'The bar reaches the right edge of the filter row.');
             const headingBox = await page.locator('.outcome-heading').boundingBox(), helpBox = await page.locator('.outcome-heading .info-toggle').boundingBox();
+            await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-outcome-' + theme + '.png'), clip: { x: controlBox.x, y: headingBox.y, width: controlBox.width, height: controlBox.y + controlBox.height - headingBox.y } });
             const filterBox = await page.locator('.filters').boundingBox(), navBox = await page.locator('nav').boundingBox();
             assert.ok(Math.abs((headingBox.y - filterBox.y - filterBox.height) - (filterBox.y - navBox.y - navBox.height)) < 1, 'Outcome and search labels have the same gap from the controls above them.');
             assert.ok(helpBox.y >= headingBox.y && helpBox.y + helpBox.height <= headingBox.y + headingBox.height, 'Help sits on the label line.');
@@ -1170,11 +1188,18 @@ async function main() {
                 assert.equal(await page.locator('html').getAttribute('lang'), locale);
                 assert.equal(await page.locator('#receiver-label').innerText(), messages['Start collection']);
                 assert.equal(await page.locator('#footer-monitoring').innerText(), messages['Local monitoring']);
+                assert.equal(await page.locator('#codex-hook-consent strong').textContent(), messages['Also observe supported tool targets']);
+                assert.equal(await page.locator('#codex-hook-consent').textContent(), messages["Applying settings installs the file-observation hook if {0} is selected. This adds a PostToolUse helper to hooks.json beside config.toml and requires Node.js 20+ and hook review and trust in Codex. It does not inspect shell-internal access or block tools."].replace('{0}', messages['Also observe supported tool targets']));
+                assert.equal(await page.locator('#codex-hook-consent strong').evaluate(node => {
+                    const inline = getComputedStyle(node); const paragraph = getComputedStyle(node.parentElement);
+                    return inline.fontSize === paragraph.fontSize && inline.fontFamily === paragraph.fontFamily && inline.lineHeight === paragraph.lineHeight && Number(inline.fontWeight) >= 600;
+                }), true, 'The translated option label keeps the paragraph font in ' + locale + '.');
                 assert.equal(await page.locator('#recent-tokens-header').textContent(), messages['Tokens (in/out)']);
                 assert.equal(await page.locator('#cursor-panel strong').innerText(), messages['Start a new Cursor chat after applying or restoring.']);
                 assert.ok(Number(await page.locator('#cursor-panel strong').evaluate(element => getComputedStyle(element).fontWeight)) >= 600);
                 assert.deepEqual(await page.locator('#settings-panel .settings-group legend').allTextContents(), ['General', 'Limits', 'Monitoring'].map(key => messages[key]));
                 assert.equal(await page.locator('#settings-limits p').innerText(), messages['Row limits affect display only. Totals and exports use all retained activity.']);
+                assert.equal(await page.locator('#event-limit-range').innerText(), '(' + (1000).toLocaleString(locale) + '-' + (20000).toLocaleString(locale) + ')');
                 await notify({ type: 'state', events: [{ id: 'synthetic-sensitive-target', adapter: 'codex', kind: 'file', timestamp: Date.now(), outcome: 'unknown', fileCategory: 'sensitive-pattern' }], locale, messages, preferences: { ...prefs, language: selection }, settingsOpen: true });
                 assert.equal(await page.locator('#targets .target-warning').getAttribute('title'), messages['Matches a sensitive-path pattern']);
                 assert.equal(await page.locator('#targets .target-warning').getAttribute('aria-label'), messages['Matches a sensitive-path pattern']);
@@ -1205,6 +1230,32 @@ async function main() {
             await page.waitForFunction(() => document.body.dataset.colorTheme === 'dark');
             assert.equal(await page.locator('#metric-warnings').evaluate(node => getComputedStyle(node).borderTopColor), await page.locator('#metric-calls').evaluate(node => getComputedStyle(node).borderTopColor));
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', preferences: prefs, settingsOpen: true }, location.origin), prefs);
+            const eventLimit = page.locator('#setting-maxEvents');
+            assert.equal(await eventLimit.locator('..').innerText(), 'Event limit (1,000-20,000)');
+            const applyCount = () => page.evaluate(() => window.messages.filter(message => message.action === 'settings-apply').length);
+            const initialApplyCount = await applyCount();
+            for (const value of ['999', '20001', '', '1500.5']) {
+                await eventLimit.fill(value);
+                await page.locator('[data-action=settings-apply]').click();
+                assert.equal(await applyCount(), initialApplyCount, 'Invalid event limits never reach the extension host.');
+                assert.equal(await eventLimit.getAttribute('aria-invalid'), 'true');
+                assert.equal(await eventLimit.evaluate(node => node === document.activeElement), true, 'Validation focuses the event-limit field.');
+                assert.ok(await eventLimit.evaluate(node => node.validationMessage.length > 0));
+                assert.equal(await eventLimit.inputValue(), value, 'Validation preserves the draft for correction.');
+            }
+            for (const value of ['1000', '1500', '20000']) {
+                await eventLimit.fill(value);
+                await page.locator('[data-action=settings-apply]').click();
+                assert.equal(await eventLimit.getAttribute('aria-invalid'), null);
+                assert.equal(await page.evaluate(() => window.messages.findLast(message => message.action === 'settings-apply').options.maxEvents), Number(value));
+            }
+            await page.locator('#setting-maxEvents').fill('20001');
+            await page.locator('[data-action=settings-apply]').click();
+            for (const theme of ['dark', 'light']) {
+                await notify({ type: 'state', events: [], locale: 'en', preferences: { ...prefs, theme }, settingsOpen: true });
+                await page.setViewportSize({ width: 1200, height: 1140 });
+                await page.locator('#settings-panel').screenshot({ path: join(tmpdir(), 'agent-usage-meter-event-limit-' + theme + '.png') });
+            }
             await page.locator('#setting-maxEvents').fill('2000');
             assert.equal(await page.locator('#setting-tableRowLimit').inputValue(), '100');
             await page.locator('#setting-tableRowLimit').fill('125');
@@ -1287,7 +1338,8 @@ async function main() {
             const trigger = await toggle.boundingBox();
             const popup = page.locator('#' + help);
             const content = await popup.boundingBox();
-            await page.mouse.move(trigger.x + trigger.width / 2, trigger.y + trigger.height + 3, { steps: 5 });
+            assert.ok(content.y >= 0 && content.y + content.height <= await page.evaluate(() => innerHeight), 'The popup fits vertically in the viewport.');
+            await page.mouse.move(trigger.x + trigger.width / 2, content.y < trigger.y ? trigger.y - 3 : trigger.y + trigger.height + 3, { steps: 5 });
             await page.clock.fastForward(250);
             assert.equal(await popup.isVisible(), true, 'A popup remains open while the pointer pauses in its gap.');
             await page.mouse.move(content.x + content.width / 2, content.y + content.height / 2, { steps: 10 });
@@ -1613,6 +1665,8 @@ async function main() {
         const variant = suffix => screenshotPath.replace(/(\.png)?$/, suffix + '.png');
         await page.mouse.move(0, 0); await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
         await page.screenshot({ path: screenshotPath, fullPage: true });
+        await page.locator('#models').locator('xpath=ancestor::article').screenshot({ path: variant('-models-dark') });
+        await page.evaluate(() => window.scrollTo(0, 0));
         const summary = await page.locator('#diagnostics').boundingBox();
         assert.equal(await page.locator('.metrics').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 3);
         assert.deepEqual(await page.locator('.diagnostic-grid').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).gridTemplateColumns.split(' ').length)), [3, 3]);
@@ -1683,6 +1737,7 @@ async function main() {
         }, { nativeStyle, nativeClass });
         await notify({ ...scene, preferences: { ...scene.preferences, theme: 'light' } });
         await page.screenshot({ path: variant('-light'), fullPage: true });
+        await page.locator('#models').locator('xpath=ancestor::article').screenshot({ path: variant('-models-light') });
         await page.setViewportSize({ width: 1500, height: 1140 });
         await page.emulateMedia({ forcedColors: 'active' });
         const forcedLinks = await page.locator('.about-links a, .about-actions .inline-link').evaluateAll(nodes => nodes.map(node => ({ background: getComputedStyle(node).backgroundImage, fill: getComputedStyle(node).webkitTextFillColor })));

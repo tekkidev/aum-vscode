@@ -2,10 +2,12 @@
 
 > A VS Code extension for local coding-agent activity monitoring. Compare tool
 > calls, token usage, cache reuse, response timing, reported costs and compactions from OpenAI Codex,
-> GitHub Copilot and Claude Code.
+> GitHub Copilot, Claude Code and Cursor.
 
 Requires VS Code 1.100 or later. Collection runs on the local VS Code UI host.
-The optional Codex target hook needs Node.js 20 or later and explicit hook trust.
+Cursor hooks and the optional Codex target hook need Node.js 20 or later.
+Applying Codex settings installs its target hook when target observation is selected.
+Codex still requires explicit hook review and trust.
 Full target paths, including sensitive targets, and URL domains are opt-in. Prompts, responses and file contents are not retained. Missing
 measurements remain unknown. The extension ID is `vadikus.agent-usage-meter`;
 the source repository is `tekkidev/aum-vscode`.

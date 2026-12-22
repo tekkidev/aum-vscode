@@ -2,7 +2,7 @@
   "name": "agent-usage-meter",
   "displayName": "Agent Usage Meter",
   "description": "Explore coding-agent activity, tool calls, token usage and latency. Local monitoring for Codex, GitHub Copilot, Claude Code and Cursor.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "vadikus",
   "private": true,
   "author": {
@@ -267,7 +267,7 @@
     "bootstrap-icons": "1.13.2",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "ovsx": "1.5.0",
     "playwright-core": "1.66.1",
     "sql.js": "1.17.0",
@@ -276,7 +276,7 @@
   },
   "overrides": {
     "@vscode/vsce@4.1.1": {
-      "minimatch": "11.0.19"
+      "minimatch": "11.0.21"
     }
   },
   "icon": "media/icon.png",

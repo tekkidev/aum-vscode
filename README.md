@@ -15,18 +15,21 @@ and latency, or follow activity from a single session.
 ## Features
 
 - Compare providers, tools and models, and filter by source or session.
+- Rank model usage by measured tokens or response counts.
 - Chart tool calls and input/output tokens, with per-minute maxima and recent values.
 - Compare cache trends, request sizes, first-token timing, reasoning-token counts
   and reported cost estimates.
 - Inspect reported API requests, compactions, approval decisions and session traces.
 - Optionally observe explicit Codex and Cursor file targets and URL domains.
-- See retained usage in the editor status bar.
+- See retained usage and activity outcomes in the editor status bar, with a choice
+  of tokens or reported cost.
 - Compare sessions, inspect collection freshness and filter activity by outcome.
 - Keep local SQLite history and export JSON, CSV or SQLite.
 
 ## Quick start
 
-Requires VS Code 1.100 or later and a supported coding-agent integration.
+Requires desktop VS Code 1.100 or later, or Cursor with compatible VS Code APIs,
+and a supported coding-agent integration.
 Cursor monitoring and the optional Codex target hook also need Node.js 20+ on your PATH.
 
 1. Install **Agent Usage Meter** from the
@@ -64,7 +67,9 @@ Agent Usage Meter can receive their events while running in VS Code or Cursor. S
 In **Cursor**, open Extensions and search for `vadikus.agent-usage-meter` in its
 Open VSX catalog. Or download the VSIX from
 [Open VSX](https://open-vsx.org/extension/vadikus/agent-usage-meter) and run
-**Extensions: Install from VSIX** in Cursor. Then follow Agent setup above.
+**Extensions: Install from VSIX** in Cursor. Then follow Agent setup above. See
+[editor compatibility](https://aum.vadim.dev/getting-started/#editor-compatibility)
+for other editors listed by Open VSX.
 
 ## History and privacy
 

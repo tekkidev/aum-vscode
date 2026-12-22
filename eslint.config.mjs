@@ -23,7 +23,7 @@ export default defineConfig([
     },
     {
         // Playwright evaluates these callbacks inside the browser.
-        files: ['test/browser.cjs', 'test/vscode-live.cjs'],
+        files: ['test/browser.cjs', 'test/model-ranking-browser.cjs', 'test/vscode-live.cjs'],
         languageOptions: { globals: globals.browser },
     },
 ]);

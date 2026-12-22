@@ -9,6 +9,11 @@ const { localeFor, loadTranslations, translate } = require('../out/localization'
 
 test('settings validate types, supported choices and safe bounds; invalid external values use defaults', () => {
     assert.deepEqual(validatePreferences(defaults), defaults);
+    for (const maxEvents of [1000, 1500, 20000]) assert.equal(validatePreferences({ ...defaults, maxEvents }).maxEvents, maxEvents);
+    for (const maxEvents of [999, 20001, 1500.5, '', null]) {
+        assert.throws(() => validatePreferences({ ...defaults, maxEvents }));
+        assert.equal(readPreferences((key, fallback) => key === 'maxEvents' ? maxEvents : fallback).maxEvents, defaults.maxEvents);
+    }
     for (const timeFormat of ['system', '12h', '24h']) assert.equal(validatePreferences({ ...defaults, timeFormat }).timeFormat, timeFormat);
     assert.equal(readPreferences((_key, fallback) => fallback).timeFormat, 'system');
     for (const changes of [{ retentionDays: '7' }, { retentionDays: 8 }, { maxEvents: 30000 }, { port: 80 }, { claudePort: 80 }, { claudePort: 65536 }, { latencyWarningMs: -1 }, { theme: '<script>' }, { language: '../private' }, { chartMinutes: 1440 }, { defaultSource: 'remote' }, { exportFormat: 'html' }, { timeFormat: '13h' }, { timeFormat: true }]) assert.throws(() => validatePreferences({ ...defaults, ...changes }));
