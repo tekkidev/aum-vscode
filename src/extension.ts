@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import { statusSummary } from './status-summary';
+import { statusCommands, StatusDisplay, statusSummary } from './status-summary';
 import { targetPathDetails } from './target-path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -48,6 +48,8 @@ class Dashboard {
     private readonly ready: Promise<void>;
     private preferences: Preferences;
     private chartMinutes?: number;
+    private modelRanking: 'tokens' | 'responses' = 'tokens';
+    private modelRankingChange = Promise.resolve();
     private settingsOpen = false;
     private aboutOpen = false;
     private draftRevision = 0;
@@ -135,9 +137,14 @@ class Dashboard {
     }
     private disposed = false;
     private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
+    private statusDisplay: StatusDisplay = 'tokens';
+    private statusDisplayChange = Promise.resolve();
+    private statusTooltip?: string;
     constructor(private readonly context: vscode.ExtensionContext) {
         this.preferences = readPreferences((key, fallback) => vscode.workspace.getConfiguration('agent-usage-meter').get(key, fallback));
         this.history = new LocalHistory(join(context.extensionUri.fsPath, 'dist', 'history-worker.cjs'), context.storageUri ? join(context.storageUri.fsPath, 'history') : undefined);
+        if (context.workspaceState.get<unknown>('agent-usage-meter.statusDisplay') === 'cost') this.statusDisplay = 'cost';
+        if (context.workspaceState.get<unknown>('agent-usage-meter.modelRanking') === 'responses') this.modelRanking = 'responses';
         const chartMinutes = context.workspaceState.get<unknown>('agent-usage-meter.chartMinutes');
         if (typeof chartMinutes === 'number' && [15, 30, 60].includes(chartMinutes)) this.chartMinutes = chartMinutes;
         const enabled = context.workspaceState.get<unknown>('agent-usage-meter.collection.providers', []);
@@ -174,8 +181,9 @@ class Dashboard {
                 stop: async () => { const receiver = this.claudeReceiver; this.claudeReceiver = undefined; await receiver?.stop(); },
             },
         });
-        this.status.command = 'agent-usage-meter.open'; this.status.text = '$(hubot) Agent Usage Meter';
+        this.status.command = 'agent-usage-meter.open'; this.status.text = '$(telescope) Agent Usage Meter';
         this.status.tooltip = 'Agent Usage Meter - ' + this.t('Local monitoring stopped'); this.status.show();
+        context.subscriptions.push(vscode.window.onDidChangeActiveColorTheme(() => this.post()));
         context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
             if (!event.affectsConfiguration('agent-usage-meter') || this.disposed) return;
             if (this.busy) return;
@@ -190,11 +198,20 @@ class Dashboard {
         this.ready = Promise.all([
             this.configureHistory(this.preferences).catch(error => { this.historyError = actionError(error); }),
             readSystemHourCycle().then(cycle => { this.systemHourCycle = cycle; }),
-        ]).then(() => {});
+        ]).then(() => { if (!this.disposed) this.post(); });
         this.maintenance = setInterval(() => {
             if (this.disposed || this.busy) return;
             void this.ready.then(() => this.saveHistory()).catch(error => { this.historyError = actionError(error); }).finally(() => this.post());
         }, 60000); this.maintenance.unref();
+    }
+    setStatusDisplay(mode: StatusDisplay): Promise<void> {
+        this.statusDisplayChange = this.statusDisplayChange.then(async () => {
+            await this.ready;
+            if (this.disposed || mode === this.statusDisplay) return;
+            await this.context.workspaceState.update('agent-usage-meter.statusDisplay', mode);
+            this.statusDisplay = mode; this.post();
+        }).catch(error => { this.error = actionError(error); this.post(); });
+        return this.statusDisplayChange;
     }
     show(): void {
         if (this.panel) { this.panel.reveal(); return; }
@@ -219,6 +236,17 @@ class Dashboard {
         panel.onDidDispose(() => { messages.dispose(); visibility.dispose(); this.panel = undefined; this.dirtyPanels.clear(); });
     }
     async run(action: string, options?: unknown): Promise<void> {
+        if (action === 'model-ranking') {
+            const metric = object(options)?.metric;
+            if (this.disposed || (metric !== 'tokens' && metric !== 'responses')) return;
+            this.modelRankingChange = this.modelRankingChange.then(async () => {
+                if (this.disposed) return;
+                await this.context.workspaceState.update('agent-usage-meter.modelRanking', metric);
+                this.modelRanking = metric;
+            }).catch(error => { this.error = actionError(error); }).finally(() => this.post());
+            await this.modelRankingChange;
+            return;
+        }
         if (action === 'chart-window') {
             const minutes = object(options)?.minutes;
             if (this.disposed || typeof minutes !== 'number' || ![15, 30, 60].includes(minutes)) return;
@@ -834,14 +862,24 @@ class Dashboard {
     }
     private post(): void {
         this.updateActiveTime();
-        const summary = statusSummary(this.store.snapshot(), this.collecting, (source, ...args) => this.t(source, ...args), this.language);
-        this.status.text = summary.text;
-        const tooltip = new vscode.MarkdownString(summary.tooltip, true);
-        tooltip.isTrusted = false; tooltip.supportHtml = false;
-        this.status.tooltip = tooltip;
+        const kind = vscode.window.activeColorTheme.kind;
+        const theme = kind === vscode.ColorThemeKind.Light ? 'light' : kind === vscode.ColorThemeKind.HighContrast ? 'highContrast' : kind === vscode.ColorThemeKind.HighContrastLight ? 'highContrastLight' : 'dark';
+        const summary = statusSummary(this.store.snapshot(), this.collecting, (source, ...args) => this.t(source, ...args), this.language, { display: this.statusDisplay, theme, sources: {
+            codex: { running: !!this.receiver, endpoint: this.receiver?.endpoint },
+            copilot: { running: !!this.assistantReader?.running },
+            claude: { running: !!this.claudeReceiver, endpoint: this.claudeReceiver?.endpoint },
+            cursor: { running: !!this.cursorReceiver, endpoint: this.cursorReceiver?.endpoint },
+        } });
+        if (this.status.text !== summary.text) this.status.text = summary.text;
+        this.status.accessibilityInformation = { label: summary.description };
+        if (this.statusTooltip !== summary.tooltip) {
+            const tooltip = new vscode.MarkdownString(summary.tooltip, true);
+            tooltip.isTrusted = { enabledCommands: Object.values(statusCommands) }; tooltip.supportHtml = false;
+            this.status.tooltip = tooltip; this.statusTooltip = summary.tooltip;
+        }
         if (this.panel?.visible && !this.disposed) {
             try {
-                void Promise.resolve(this.panel.webview.postMessage({ type: 'state', chartMinutes: this.chartMinutes, copiedTarget: this.copiedTarget, noticeExportName: this.notice && this.noticeExport ? basename(this.noticeExport.fsPath) : undefined, noticeProvider: this.notice ? this.noticeProvider : undefined, noticeId: this.notice ? this.noticeId : undefined, noticeExpiresAt: this.notice ? this.noticeExpiresAt : undefined, restartHint: this.t('Press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P'), aboutOpen: this.aboutOpen, draftRevision: this.draftRevision, preferences: this.preferences, settingsOpen: this.settingsOpen, activeSince: this.activeSince, notice: this.notice ? this.t(this.notice, this.t('Press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P')) : undefined, locale: this.language, systemHourCycle: this.systemHourCycle, messages: this.messages, latencyWarningMs: this.latencyWarningMs(), events: this.store.snapshot().map(event => event.kind === 'file' && event.filePath
+                void Promise.resolve(this.panel.webview.postMessage({ type: 'state', modelRanking: this.modelRanking, chartMinutes: this.chartMinutes, copiedTarget: this.copiedTarget, noticeExportName: this.notice && this.noticeExport ? basename(this.noticeExport.fsPath) : undefined, noticeProvider: this.notice ? this.noticeProvider : undefined, noticeId: this.notice ? this.noticeId : undefined, noticeExpiresAt: this.notice ? this.noticeExpiresAt : undefined, restartHint: this.t('Press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P'), aboutOpen: this.aboutOpen, draftRevision: this.draftRevision, preferences: this.preferences, settingsOpen: this.settingsOpen, activeSince: this.activeSince, notice: this.notice ? this.t(this.notice, this.t('Press {0}, then run Developer: Reload Window.', process.platform === 'darwin' ? 'Cmd+Shift+P' : 'Ctrl+Shift+P')) : undefined, locale: this.language, systemHourCycle: this.systemHourCycle, messages: this.messages, latencyWarningMs: this.latencyWarningMs(), events: this.store.snapshot().map(event => event.kind === 'file' && event.filePath
                         ? { ...event, pathDetails: targetPathDetails(event.filePath, event.targetType === 'directory') } : event),
                     spans: this.assistantAdapter.snapshot(), running: this.collecting, claudeRunning: !!this.claudeReceiver, claudeEndpoint: this.claudeReceiver?.endpoint, claudeSetup: this.claudeView, cursorRunning: !!this.cursorReceiver, cursorEndpoint: this.cursorReceiver?.endpoint, cursorSetup: this.cursorView, receiverRunning: !!this.receiver, assistantRunning: !!this.assistantReader?.running, endpoint: this.receiver?.endpoint, error: this.error, errorId: this.error ? this.errorId : undefined, errorExpiresAt: this.error ? this.errorExpiresAt : undefined, busy: this.busy, setup: this.setupView, assistantSetup: this.assistantView, setupTab: this.setupTab, enabledProviders: [...this.enabledProviders] }))
                     .catch(() => { /* The webview may close before delivery; ready resends the current state. */ });
@@ -850,7 +888,7 @@ class Dashboard {
     }
     async dispose(): Promise<void> {
         this.disposed = true; clearInterval(this.maintenance); this.notice = undefined; this.error = undefined;
-        await this.ready;
+        await this.ready; await this.statusDisplayChange; await this.modelRankingChange;
         if (this.timer) { clearTimeout(this.timer); }
         if (this.historyTimer) { clearTimeout(this.historyTimer); this.historyTimer = undefined; }
         this.panel?.dispose();
@@ -864,6 +902,8 @@ let dashboard: Dashboard | undefined;
 export function activate(context: vscode.ExtensionContext): void {
     const app = dashboard = new Dashboard(context);
     context.subscriptions.push(vscode.commands.registerCommand('agent-usage-meter.open', () => app.show()));
+    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.tokens, () => app.setStatusDisplay('tokens')));
+    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.cost, () => app.setStatusDisplay('cost')));
     for (const action of ['start', 'stop', 'setup', 'clear', 'assistant-setup', 'settings']) {
         context.subscriptions.push(vscode.commands.registerCommand(`agent-usage-meter.${action}`, async () => { app.show(); await app.run(action); }));
     }

@@ -147,6 +147,14 @@ async function main() {
         await dashboard.locator('[aria-controls=targets-help]').press('Tab');
         await dashboard.locator('#targets-help [data-target-focus]').press('Enter');
         await dashboard.locator('#setup-panel').waitFor({ state: 'visible' });
+        if (versionAtLeast(manifest.version, '0.1.6')) {
+            const consentEmphasis = await dashboard.locator('#codex-hook-consent strong').evaluate(node => {
+                const inline = getComputedStyle(node); const paragraph = getComputedStyle(node.parentElement);
+                return { inline: [inline.fontSize, inline.fontFamily, inline.lineHeight], paragraph: [paragraph.fontSize, paragraph.fontFamily, paragraph.lineHeight], weight: Number(inline.fontWeight) };
+            });
+            assert.deepEqual(consentEmphasis.inline, consentEmphasis.paragraph, 'The packaged option label keeps the surrounding paragraph font.');
+            assert.ok(consentEmphasis.weight >= 600, 'The packaged option label remains bold.');
+        }
         await dashboard.waitForFunction(() => document.activeElement?.matches('[name=observation][value=files]'));
         assert.equal(await dashboard.locator('[name=observation][value=files]').isChecked(), false, 'A help link opens setup without enabling observation.');
         await dashboard.locator('[data-action=setup-close]').press('Escape');
@@ -154,6 +162,17 @@ async function main() {
         await dashboard.locator('.header-actions [data-action=settings]').click();
         await dashboard.locator('#settings-panel').waitFor({ state: 'visible' });
         assert.equal(await dashboard.locator('#setting-theme').inputValue(), 'system');
+        if (await dashboard.locator('#event-limit-range').count()) {
+            const eventLimit = dashboard.locator('#setting-maxEvents');
+            const beforeInvalid = await readFile(join(profile, 'User', 'settings.json'), 'utf8');
+            await eventLimit.fill('20001');
+            await dashboard.locator('[data-action=settings-apply]').click();
+            assert.equal(await dashboard.locator('#settings-panel').isVisible(), true);
+            assert.equal(await eventLimit.getAttribute('aria-invalid'), 'true');
+            assert.equal(await eventLimit.evaluate(node => node === document.activeElement), true);
+            assert.equal(await readFile(join(profile, 'User', 'settings.json'), 'utf8'), beforeInvalid, 'Invalid event limits do not change editor settings.');
+            await eventLimit.fill('5000');
+        }
         await dashboard.locator('#setting-retentionDays').selectOption('7');
         await dashboard.locator('#setting-timeFormat').selectOption('24h');
         await dashboard.locator('#setting-exportFormat').selectOption('sqlite');
@@ -478,17 +497,44 @@ async function main() {
             const summary = page.locator('.statusbar-item').filter({ hasText: /AUM/ }).first();
             await summary.waitFor({ state: 'visible' }); assert.match(await summary.innerText(), /tokens|calls/);
             await summary.hover();
-            const statusHover = page.locator('.monaco-hover').filter({ hasText: 'Activity across all sources' });
+            const statusHover = page.locator('.monaco-hover').filter({ hasText: 'Activity across all sources' })
+                .or(page.locator('.monaco-hover').filter({ has: page.locator('img[alt*="Activity across all sources"]') }));
             await statusHover.waitFor({ state: 'visible' });
-            assert.ok(await statusHover.locator('table').count() >= 2, 'Native status hover separates provider measurements into tables.');
-            assert.match(await statusHover.innerText(), /Measured responses/);
-            assert.equal((await fetch('http://127.0.0.1:' + port + '/v1/logs', { method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(envelope([log('codex.sse_event', { kind: 'response.completed', input_token_count: 0, output_token_count: 0 })])) })).status, 200);
-            await delay(500); assert.equal(await statusHover.isVisible(), true, 'Live updates preserve the status hover while its item is hovered.');
-            assert.equal(await statusHover.getByRole('link').count(), 0);
+            const statusCards = await statusHover.locator('img').count() > 0;
+            if (statusCards) {
+                const alternative = await statusHover.locator('img').first().getAttribute('alt');
+                for (const label of ['Codex', 'Copilot', 'Claude Code', 'Measured responses']) assert.ok(alternative.includes(label));
+                assert.equal(await statusHover.getByRole('link').count(), 2);
+            } else {
+                assert.ok(await statusHover.locator('table').count() >= 2, 'Native status hover separates provider measurements into tables.');
+                assert.match(await statusHover.innerText(), /Measured responses/);
+            }
+            const measuredResponses = dashboard.locator('#token-detail');
+            assert.equal(await measuredResponses.innerText(), '2 measured responses');
+            const hoverExportPath = JSON.parse(await readFile(settingsPath, 'utf8'))['github.copilot.chat.otel.outfile'];
+            assert.equal(dirname(hoverExportPath), dirname(exportPath), 'Reapplied setup keeps its private export directory.');
+            assert.notEqual(hoverExportPath, exportPath, 'Reapplied setup uses a fresh export file.');
+            await appendFile(hoverExportPath, JSON.stringify(event('chat', '7', { 'gen_ai.usage.input_tokens': 0, 'gen_ai.usage.output_tokens': 0 })) + '\n');
+            await measuredResponses.filter({ hasText: /^3 measured responses$/ }).waitFor({ state: 'visible' });
+            assert.equal(await statusHover.isVisible(), true, 'Live updates preserve the status hover while its item is hovered.');
+            assert.equal(await statusHover.getByRole('link').count(), statusCards ? 2 : 0);
             assert.equal(await statusHover.locator('em').count(), 0);
-            assert.ok((await statusHover.innerText()).trim().endsWith('Activity across all sources'));
+            if (!statusCards) assert.ok((await statusHover.innerText()).trim().endsWith('Activity across all sources'));
             assert.equal(await statusHover.locator('hr').count(), 0);
             await statusHover.screenshot({ path: join(tmpdir(), 'agent-usage-meter-status.png') });
+            if (statusCards) {
+                await statusHover.getByRole('link', { name: 'Show Cost in status bar', exact: true }).click();
+                await summary.filter({ hasText: '$0.001' }).waitFor({ state: 'visible' });
+                await page.mouse.move(0, 0); await summary.hover(); await statusHover.waitFor({ state: 'visible' });
+                assert.match(await statusHover.locator('img').first().getAttribute('alt'), /Estimated cost/);
+                const graphic = Buffer.from((await statusHover.locator('img').first().getAttribute('src')).split(',')[1], 'base64').toString();
+                assert.ok(!graphic.includes('not subscription charges'));
+                assert.equal(await statusHover.locator('img').first().getAttribute('title'), null);
+                assert.ok(!graphic.includes('summary-info'));
+                assert.ok(graphic.includes('Activity across all sources</text>'));
+                await statusHover.getByRole('link', { name: 'Show Tokens in status bar', exact: true }).click();
+                await summary.filter({ hasText: /tokens/ }).waitFor({ state: 'visible' });
+            }
             await summary.click();
             await dashboard.locator('#calls').waitFor({ state: 'visible' });
             await page.mouse.move(0, 0);

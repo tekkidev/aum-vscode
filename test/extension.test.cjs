@@ -11,7 +11,7 @@ const { runInNewContext } = require('node:vm');
 const { setImmediate: tick } = require('node:timers/promises');
 
 function fixture(overrides = {}) {
-    const status = { show() {}, dispose() {} };
+    const status = { show() {}, dispose() {} }; const themeListeners = new Set(); const activeColorTheme = { kind: overrides.theme || 2 };
     const commands = new Map(); const executed = []; const copied = []; const states = []; const notices = []; const dialogs = []; const receivers = [];
     const secret = 'a'.repeat(64); const vault = overrides.vault || new Map([['agent-usage-meter.receiver.token', secret]]);
     const files = new Map(overrides.exportExisting ? [[overrides.exportPath, 'old export']] : []); const workspaceState = overrides.workspaceState || new Map(); const readers = []; let stored = 0; let receive; let response = overrides.response; const settings = new Map(Object.entries(overrides.preferences || {}));
@@ -45,10 +45,11 @@ function fixture(overrides = {}) {
         MarkdownString: class { constructor(value, supportThemeIcons) { this.value = value; this.supportThemeIcons = supportThemeIcons; } },
         env: { language: 'en', clipboard: { writeText: async value => { if (overrides.clipboardError) throw overrides.clipboardError; copied.push(value); } } },
         Uri: { joinPath: (uri, ...parts) => ({ fsPath: join(uri.fsPath, ...parts) }), file: fsPath => ({ fsPath }) },
-        ConfigurationTarget: { Global: 1 }, ViewColumn: { One: 1 }, StatusBarAlignment: { Right: 2 },
+        ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 }, ConfigurationTarget: { Global: 1 }, ViewColumn: { One: 1 }, StatusBarAlignment: { Right: 2 },
         workspace: { isTrusted: overrides.trusted !== false, textDocuments: [], onDidChangeConfiguration: () => ({ dispose() {} }), getConfiguration: () => { const snapshot = new Map(settings); return ({ inspect: key => ({ globalValue: snapshot.get(key) }), update: async (key, value) => { if (overrides.settingsError) throw failure('EPERM'); if (value === undefined) settings.delete(key); else settings.set(key, value); }, get: (key, fallback) => snapshot.has(key) ? snapshot.get(key) : key === 'port' ? 4819 : key === 'latencyWarningMs' && overrides.latencyWarningMs !== undefined ? overrides.latencyWarningMs : fallback }); } },
         commands: { executeCommand: async (...args) => { executed.push(args); if (overrides.revealError) throw overrides.revealError; }, registerCommand: (name, callback) => { commands.set(name, callback); return { dispose() {} }; } },
         window: {
+            activeColorTheme, onDidChangeActiveColorTheme: callback => { themeListeners.add(callback); return { dispose() { themeListeners.delete(callback); } }; },
             createWebviewPanel: () => panel, createStatusBarItem: () => status,
             showOpenDialog: async () => undefined, showWarningMessage: async (text, ...choices) => { notices.push(text); dialogs.push({ text, choices }); return response; },
             showInformationMessage: async (text, options) => { dialogs.push({ text, options }); return undefined; },
@@ -88,7 +89,7 @@ function fixture(overrides = {}) {
             delete: async key => { vault.delete(key); },
         },
     });
-    return { status, settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
+    return { status, changeTheme: kind => { activeColorTheme.kind = kind; for (const listener of themeListeners) listener(activeColorTheme); }, settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
         receive({ type: 'action', action, options });
         const deadline = Date.now() + 3000;
         do { await tick(); if (!states.at(-1)?.busy) return; } while (Date.now() < deadline);
@@ -991,11 +992,47 @@ test('invalid saved activity windows fall back to the configured default', async
 });
 
 
-test('status bar summarizes retained activity in an untrusted native hover', async () => {
+test('status bar uses local SVG cards and trusts only its display choices', async () => {
     const app = fixture();
     try {
         await app.run('start'); app.receivers[0].store.add([{ id: 'a'.repeat(24), adapter: 'codex', kind: 'model', timestamp: Date.now(), outcome: 'success', inputTokens: 100, outputTokens: 20 }]);
         await app.run('open'); app.repost(); await tick();
-        assert.match(app.status.text, /120 tokens/); assert.match(app.status.tooltip.value, /\| Measured responses \| \*\*1\*\* \|/); assert.equal(app.status.tooltip.isTrusted, false); assert.equal(app.status.tooltip.supportHtml, false); assert.equal(app.status.tooltip.supportThemeIcons, true); assert.equal(app.status.command, 'agent-usage-meter.open');
+        assert.match(app.status.text, /120 tokens/); assert.match(app.status.accessibilityInformation.label, /Measured responses: 1/);
+        assert.deepEqual(Array.from(app.status.tooltip.isTrusted.enabledCommands), ['agent-usage-meter.statusTokens', 'agent-usage-meter.statusCost']);
+        assert.equal(app.status.tooltip.supportHtml, false); assert.equal(app.status.tooltip.supportThemeIcons, true); assert.equal(app.status.command, 'agent-usage-meter.open');
+        const previous = app.status.tooltip; app.repost(); await tick(); assert.equal(app.status.tooltip, previous, 'Unchanged data keeps the existing hover.');
+        app.changeTheme(1); assert.notEqual(app.status.tooltip.value, previous.value, 'The rendered card follows the editor theme.');
     } finally { await app.close(); }
+});
+
+test('status display choices persist without starting collection or opening a dashboard', async () => {
+    const workspaceState = new Map(); const app = fixture({ workspaceState });
+    try {
+        await app.run('statusCost'); assert.match(app.status.text, /Cost unavailable/);
+        assert.equal(workspaceState.get('agent-usage-meter.statusDisplay'), 'cost');
+        assert.equal(app.receivers.length, 0); assert.equal(app.states.length, 0);
+        await Promise.all([app.run('statusTokens'), app.run('statusCost'), app.run('statusTokens')]);
+        assert.equal(workspaceState.get('agent-usage-meter.statusDisplay'), 'tokens'); assert.ok(!app.status.text.includes('Cost unavailable'));
+        await app.run('statusCost');
+    } finally { await app.close(); }
+    const restored = fixture({ workspaceState });
+    try { await restored.run('statusCost'); assert.match(restored.status.text, /Cost unavailable/); assert.equal(restored.receivers.length, 0); }
+    finally { await restored.close(); }
+});
+
+test('model ranking metric persists across recreation, rejects invalid actions and stays workspace-local', async () => {
+    const workspaceState = new Map(); const first = fixture({ workspaceState });
+    try {
+        await first.run('open'); await first.act('model-ranking', { metric: 'responses' });
+        assert.equal(first.last().modelRanking, 'responses');
+        for (const value of [undefined, null, {}, { metric: 'cost' }, { metric: ['tokens'] }]) await first.act('model-ranking', value);
+        assert.equal(workspaceState.get('agent-usage-meter.modelRanking'), 'responses');
+        await Promise.all(['tokens', 'responses', 'tokens', 'responses'].map(metric => first.act('model-ranking', { metric })));
+        assert.equal(workspaceState.get('agent-usage-meter.modelRanking'), 'responses'); assert.equal(first.receivers.length, 0);
+    } finally { await first.close(); }
+    const reopened = fixture({ workspaceState }); const isolated = fixture();
+    try {
+        await reopened.run('open'); await reopened.act('settings'); await isolated.run('open'); await isolated.act('settings');
+        assert.equal(reopened.last().modelRanking, 'responses'); assert.equal(isolated.last().modelRanking, 'tokens');
+    } finally { await reopened.close(); await isolated.close(); }
 });

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6
+
+### Added
+
+- Expanded status bar popup with provider measurements and activity outcomes.
+- Switch between tokens and reported cost estimates in the status bar.
+- Model usage bars for measured tokens or response counts.
+
+### Changed
+
+- Clearer agent setup, hook installation and target-data privacy guidance.
+- Improved receiver labels, info text and outcome filters.
+
+### Fixed
+
+- Show the event-limit range and identify invalid values before applying settings.
+
 ## 0.1.5
 
 ### Added
