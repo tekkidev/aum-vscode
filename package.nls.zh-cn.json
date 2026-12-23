@@ -34,5 +34,6 @@
   "workspaceTrust.description": "请信任此工作区，以配置编程代理并收集本地活动。",
   "setting.tableRowLimit": "活动表格显示的最大行数。不影响保留期限、汇总或导出。",
   "setting.cursorPort": "Cursor 接收端口",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "编辑器窗口打开时显示 Agent Usage Meter，不打开仪表板或开始收集。"
 }

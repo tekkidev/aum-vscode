@@ -436,7 +436,10 @@
   "Show {0} in status bar": "ステータスバーに{0}を表示",
   "Counts of tool calls, requests and other observations.": "ツール呼び出し、リクエスト、その他の観測の件数です。",
   "Responses with cost": "コストが報告された応答",
-    "Model ranking metric": "モデル順位の指標",
-    "Responses": "応答",
-    "Top models in the current filters. Missing token measurements stay unknown.": "現在のフィルターでの上位モデルです。トークン計測がない場合は不明のままです。"
+  "Model ranking metric": "モデル順位の指標",
+  "Responses": "応答",
+  "Show Agent Usage Meter icon in the status bar on startup": "起動時にステータスバーに Agent Usage Meter のアイコンを表示",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "バーは、フィルターに一致する上位モデルを比較します。最大値のバーが全幅になります。",
+  "None": "なし",
+  "Hide measurements in status bar": "ステータスバーの測定値を非表示"
 }

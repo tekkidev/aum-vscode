@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Confie neste espaço de trabalho para configurar agentes de programação e coletar atividade local.",
   "setting.tableRowLimit": "Máximo de linhas exibidas nas tabelas de atividade. Não altera a retenção, os totais nem as exportações.",
   "setting.cursorPort": "Porta do receptor do Cursor",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Mostrar o Agent Usage Meter ao abrir a janela do editor, sem abrir o painel nem iniciar a coleta."
 }

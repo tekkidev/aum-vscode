@@ -22,7 +22,7 @@ test('status card keeps readable weighted durations and accessible exact values'
     const status = statusSummary(events, true, translate, 'en');
     assert.match(status.text, /^\$\(telescope\) AUM/); assert.match(status.text, /120 tokens/); assert.match(status.description, /Mean tool latency: 2\.6 s/);
     assert.match(status.description, /Measured tokens: 120/); assert.ok(status.description.endsWith('Activity across all sources'));
-    assert.match(status.tooltip, /data:image\/svg\+xml;base64,/); assert.equal((status.tooltip.match(/\]\(command:/g) || []).length, 2);
+    assert.match(status.tooltip, /data:image\/svg\+xml;base64,/); assert.equal((status.tooltip.match(/\]\(command:/g) || []).length, 3);
     for (const command of Object.values(statusCommands)) assert.ok(status.tooltip.includes('](command:' + command + ')'));
 });
 
@@ -69,7 +69,7 @@ test('SVG and Markdown escaping prevent translated labels from injecting markup 
     const label = '[open](command:unsafe)|$(zap)<img onerror="bad">&';
     const status = statusSummary([model('a', 'codex', 100, 20)], true, source => ['Tool calls', 'Counts of tool calls, requests and other observations.'].includes(source) ? label : source, 'en');
     assert.ok(!status.svg.includes('<img')); assert.ok(!status.svg.includes('<script')); assert.ok(status.svg.includes('&lt;img'));
-    assert.equal((status.tooltip.match(/\]\(command:/g) || []).length, 2);
+    assert.equal((status.tooltip.match(/\]\(command:/g) || []).length, 3);
     assert.ok(!status.tooltip.includes('](command:unsafe)'));
 });
 
@@ -95,8 +95,8 @@ test('popup retains its activity explanation and response coverage without optio
     assert.ok(status.svg.includes('Activity across all sources</text>'));
     const mainImage = status.tooltip.split('\n\n')[0];
     assert.ok(!mainImage.includes('not subscription charges'));
-    assert.equal((status.tooltip.match(/data:image\/svg\+xml;base64,/g) || []).length, 3);
-    assert.equal((status.tooltip.match(/\]\(command:/g) || []).length, 2);
+    assert.equal((status.tooltip.match(/data:image\/svg\+xml;base64,/g) || []).length, 4);
+    assert.equal((status.tooltip.match(/\]\(command:/g) || []).length, 3);
     const tokens = statusSummary(events, true, translate, 'en'); assert.match(tokens.description, /Measured responses: 1 \/ 2/);
     assert.ok(!status.description.includes('Estimated cost: 1 of 2 responses'));
 });
@@ -129,5 +129,20 @@ test('selected display text has readable contrast in every supported theme', () 
             const ratio = (Math.max(background, foreground) + .05) / (Math.min(background, foreground) + .05);
             assert.ok(ratio >= 4.5, theme + ': normal text contrast must be at least 4.5:1');
         }
+    }
+});
+
+test('compact status text retains token or cost cards and offers a shorter neutral choice', () => {
+    const events = [model('a', 'claude', 100, 20, { costUsdMicros: 1234 })];
+    for (const metric of ['tokens', 'cost']) for (const theme of ['dark', 'light', 'highContrast', 'highContrastLight']) {
+        const status = statusSummary(events, true, translate, 'en', { display: 'none', metric, theme });
+        assert.equal(status.text, '$(telescope) AUM');
+        assert.match(status.description, metric === 'cost' ? /Estimated cost: \$0\.001234/ : /Measured tokens: 120/);
+        const images = [...status.tooltip.matchAll(/data:image\/svg\+xml;base64,([^)]*)/g)].map(match => Buffer.from(match[1], 'base64').toString());
+        const widths = images.slice(1).map(svg => Number(svg.match(/width="([^" ]+)"/)[1]));
+        assert.ok(widths[0] < widths[1] && widths[0] < widths[2]);
+        assert.ok(Math.abs(widths.reduce((sum, value) => sum + value, 0) - 380) < .1);
+        assert.ok(!images[1].includes('#1d5f8e') && !images[1].includes('#1b5a87'), 'None uses a neutral selected background.');
+        assert.ok(status.tooltip.includes('Hide measurements in status bar'));
     }
 });

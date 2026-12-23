@@ -436,7 +436,10 @@
   "Show {0} in status bar": "{0} megjelenítése az állapotsoron",
   "Counts of tool calls, requests and other observations.": "Eszközhívások, kérések és egyéb megfigyelések száma.",
   "Responses with cost": "Költséggel rendelkező válaszok",
-    "Model ranking metric": "Modellrangsor mutatója",
-    "Responses": "Válaszok",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Legfontosabb modellek az aktuális szűrők szerint. A hiányzó tokenmérések ismeretlenek maradnak."
+  "Model ranking metric": "Modellrangsor mutatója",
+  "Responses": "Válaszok",
+  "Show Agent Usage Meter icon in the status bar on startup": "Az Agent Usage Meter ikonjának megjelenítése az állapotsoron indításkor",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "A sávok a szűrőknek megfelelő leggyakrabban használt modelleket hasonlítják össze. A legnagyobb érték teljesen kitölti a sávját.",
+  "None": "Nincs",
+  "Hide measurements in status bar": "Mérések elrejtése az állapotsoron"
 }

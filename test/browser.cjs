@@ -11,6 +11,7 @@ const { dashboardHtml } = require('../out/dashboard');
 const { targetPathDetails } = require('../out/target-path');
 const { demoEvents, screenshotEvents } = require('./demo.cjs');
 const { testModelRanking } = require('./model-ranking-browser.cjs');
+const { testCollectionFreshness } = require('./freshness-browser.cjs');
 
 async function main() {
     const server = createServer(async (req, res) => {
@@ -37,6 +38,7 @@ async function main() {
         });
         const html = dashboardHtml({ css: origin + '/dashboard.css', js: origin + '/dashboard.js', chartjs: origin + '/activity-data.js', version: require('../package.json').version, cspSource: origin, nonce: 'synthetic-nonce' });
         await testModelRanking({ browser, html, origin });
+        await testCollectionFreshness({ browser, html, origin });
         // Keep icons bounded before the webview stylesheet arrives.
         const startup = await browser.newPage({ viewport: { width: 1200, height: 900 }, javaScriptEnabled: false });
         let releaseStyles;
@@ -1259,8 +1261,9 @@ async function main() {
             await page.locator('#setting-maxEvents').fill('2000');
             assert.equal(await page.locator('#setting-tableRowLimit').inputValue(), '100');
             await page.locator('#setting-tableRowLimit').fill('125');
+            await page.locator('#setting-showStatusBarOnStartup').check();
             await page.locator('[data-action=settings-apply]').click();
-            assert.ok(await page.evaluate(() => window.messages.some(message => message.action === 'settings-apply' && message.options.maxEvents === 2000 && message.options.tableRowLimit === 125 && message.options.exportFormat === 'json')));
+            assert.ok(await page.evaluate(() => window.messages.some(message => message.action === 'settings-apply' && message.options.maxEvents === 2000 && message.options.tableRowLimit === 125 && message.options.exportFormat === 'json' && message.options.showStatusBarOnStartup === true)));
             await page.evaluate(prefs => window.postMessage({ type: 'state', events: [], locale: 'en', preferences: prefs, settingsOpen: true, busy: true }, location.origin), prefs);
             await page.waitForFunction(() => document.getElementById('setting-maxEvents').disabled);
             const noteFonts = await page.locator('#settings-panel .settings-info p').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fontSize));
@@ -1274,8 +1277,11 @@ async function main() {
                 for (const width of [360, 1200]) {
                     await page.setViewportSize({ width, height: 1140 });
                     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Table settings fit narrow panels.');
+                    assert.equal(await page.locator('#startup-note').count(), 0, 'Startup has one concise label.');
+                    assert.equal(await page.locator('.startup-setting').innerText(), 'Show Agent Usage Meter icon in the status bar on startup');
+                    assert.equal(await page.locator('.startup-setting').evaluate(node => getComputedStyle(node).borderTopWidth), '1px', 'A divider separates startup from the fields.');
                     const fields = await page.locator('#settings-panel .settings-group').evaluateAll(groups => groups.map(group => [...group.querySelectorAll('input,select')].map(field => ({ id: field.id, x: field.getBoundingClientRect().x, width: field.getBoundingClientRect().width }))));
-                    assert.deepEqual(fields.map(group => group.map(field => field.id.replace('setting-', ''))), [['theme', 'language', 'timeFormat', 'defaultSource', 'chartMinutes', 'exportFormat'], ['retentionDays', 'maxEvents', 'tableRowLimit'], ['port', 'claudePort', 'cursorPort', 'latencyWarningMs']]);
+                    assert.deepEqual(fields.map(group => group.map(field => field.id.replace('setting-', ''))), [['theme', 'language', 'timeFormat', 'defaultSource', 'chartMinutes', 'exportFormat', 'showStatusBarOnStartup'], ['retentionDays', 'maxEvents', 'tableRowLimit'], ['port', 'claudePort', 'cursorPort', 'latencyWarningMs']]);
                     for (let group = 1; group < fields.length; group++) for (let column = 0; column < 3; column++) {
                         assert.ok(Math.abs(fields[0][column].x - fields[group][column].x) < 1, 'Settings groups share column alignment.');
                         assert.ok(Math.abs(fields[0][column].width - fields[group][column].width) < 1, 'Settings controls share column widths.');
@@ -1742,6 +1748,8 @@ async function main() {
         await page.emulateMedia({ forcedColors: 'active' });
         const forcedLinks = await page.locator('.about-links a, .about-actions .inline-link').evaluateAll(nodes => nodes.map(node => ({ background: getComputedStyle(node).backgroundImage, fill: getComputedStyle(node).webkitTextFillColor })));
         assert.ok(forcedLinks.every(style => style.background === 'none' && style.fill !== 'rgba(0, 0, 0, 0)'), 'Forced colours keep solid, visible link text.');
+        const forcedBar = await page.locator('.ranking-track>span').first().evaluate(node => ({ image: getComputedStyle(node).backgroundImage, color: getComputedStyle(node).backgroundColor }));
+        assert.equal(forcedBar.image, 'none'); assert.notEqual(forcedBar.color, 'rgba(0, 0, 0, 0)', 'Forced colours keep model ranking bars visible.');
         await page.emulateMedia({ forcedColors: 'none' });
         assert.deepEqual(errors, []); assert.deepEqual(external, []);
         await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-dashboard-tested.png'), fullPage: true });

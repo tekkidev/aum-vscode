@@ -118,3 +118,50 @@ test('full sensitive target paths survive SQLite restart and exports and opt-out
         assert.ok(!bytes.includes(Buffer.from('/synthetic/sibling/.env')));
     } finally { await history.close(); }
 }));
+
+test('an unverified stale lock never causes an existing database or lock to be removed', async () => fixture(async dir => {
+    const history = new LocalHistory(worker, dir);
+    try {
+        await history.configure(7, 1000); await history.save(snapshot([event()])); await history.close();
+        const path = join(dir, 'history.sqlite'); const before = await readFile(path);
+        const lock = join(dir, '.history.lock'); await writeFile(lock, 'synthetic-unverified-owner');
+        await assert.rejects(history.configure(7, 1000), /another window/); await history.close();
+        assert.deepEqual(await readFile(path), before); assert.equal(await readFile(lock, 'utf8'), 'synthetic-unverified-owner');
+        await rm(lock); assert.equal((await history.configure(7, 1000)).events.length, 1);
+    } finally { await history.close(); }
+}));
+
+test('synthetic JSON, CSV and SQLite exports remain valid after history is cleared and reopened', async () => fixture(async dir => {
+    const { writeExport } = require('../out/export-file');
+    const source = join(dir, 'synthetic-source.json'); const sourceText = '{"fixture":"kept"}\n'; await writeFile(source, sourceText);
+    const safe = safeSnapshot(snapshot([
+        { ...event(1), arguments: 'SYNTHETIC_RAW_CONTENT', token: 'SYNTHETIC_SECRET' },
+        { ...event(2), kind: 'model', model: 'synthetic-model', inputTokens: 100, outputTokens: 20 },
+    ]), 86400000, 1000);
+    const history = new LocalHistory(worker, join(dir, 'history'));
+    try {
+        await history.configure(7, 1000); await history.save(safe);
+        const paths = new Map();
+        for (const format of ['json', 'csv', 'sqlite']) {
+            const path = join(dir, 'export.' + format);
+            await writeExport(path, async () => format === 'sqlite' ? history.exportSqlite(safe) : exportText(safe, format));
+            const bytes = await readFile(path); paths.set(path, bytes);
+            assert.ok(!bytes.includes(Buffer.from('SYNTHETIC_RAW_CONTENT'))); assert.ok(!bytes.includes(Buffer.from('SYNTHETIC_SECRET')));
+            if (format === 'json') assert.deepEqual(JSON.parse(bytes).events, safe.events);
+            if (format === 'csv') {
+                const rows = bytes.toString().trimEnd().split('\r\n'); assert.equal(rows.length, 3);
+                assert.ok(rows[1].includes(event(1).id)); assert.ok(rows[2].includes('"synthetic-model"'));
+            }
+            if (format === 'sqlite') {
+                const SQL = await require('sql.js')({ wasmBinary: await readFile(resolve(__dirname, '../dist/sqlite.wasm')) });
+                const exported = new SQL.Database(bytes);
+                try { assert.deepEqual(exported.exec('SELECT id FROM events ORDER BY id')[0].values.flat(), safe.events.map(event => event.id)); }
+                finally { exported.close(); }
+            }
+        }
+        await history.save(snapshot([])); await history.close();
+        assert.equal((await history.configure(7, 1000)).events.length, 0);
+        assert.equal(await readFile(source, 'utf8'), sourceText);
+        for (const [path, bytes] of paths) assert.deepEqual(await readFile(path), bytes, 'Clear keeps existing exports.');
+    } finally { await history.close(); }
+}));

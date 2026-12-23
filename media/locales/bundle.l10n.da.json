@@ -436,7 +436,10 @@
   "Show {0} in status bar": "Vis {0} i statuslinjen",
   "Counts of tool calls, requests and other observations.": "Antal værktøjskald, anmodninger og andre observationer.",
   "Responses with cost": "Svar med pris",
-    "Model ranking metric": "Måling for modelrangering",
-    "Responses": "Svar",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Topmodeller med de aktuelle filtre. Manglende tokenmålinger forbliver ukendte."
+  "Model ranking metric": "Måling for modelrangering",
+  "Responses": "Svar",
+  "Show Agent Usage Meter icon in the status bar on startup": "Vis ikonet for Agent Usage Meter på statuslinjen ved opstart",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "Søjlerne sammenligner de mest brugte modeller, der matcher dine filtre. Den største værdi fylder hele søjlen.",
+  "None": "Ingen",
+  "Hide measurements in status bar": "Skjul målinger på statuslinjen"
 }

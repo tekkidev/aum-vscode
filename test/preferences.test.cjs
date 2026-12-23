@@ -36,7 +36,7 @@ test('table display limits are bounded, persisted and default safely for existin
 });
 test('all requested languages have complete matching catalogues, placeholders and native manifest strings', async () => {
     const files = fs.readdirSync(resolve(__dirname, '../media/locales')).filter(name => /^bundle\.l10n\..+\.json$/.test(name));
-    assert.equal(files.length, 15); const base = JSON.parse(fs.readFileSync(resolve(__dirname, '../media/locales/bundle.l10n.json')));
+    assert.equal(files.length, 18); const base = JSON.parse(fs.readFileSync(resolve(__dirname, '../media/locales/bundle.l10n.json')));
     for (const [source, value] of Object.entries(base)) assert.equal(value, source, 'English source catalogues retain the original message.');
     for (const file of files) {
         const data = JSON.parse(fs.readFileSync(resolve(__dirname, '../media/locales', file))); assert.deepEqual(Object.keys(data).sort(), Object.keys(base).sort());
@@ -46,6 +46,7 @@ test('all requested languages have complete matching catalogues, placeholders an
         assert.equal(native['command.start'], 'Agent Usage Meter: ' + data['Start collection'], 'The command and dashboard describe the same collection action.');
         const loaded = await loadTranslations(resolve(__dirname, '..'), locale); assert.equal(translate(loaded, 'Settings'), data.Settings);
     }
+    for (const locale of ['th-TH', 'ms-MY', 'id-ID']) assert.equal(localeFor('system', locale), locale.slice(0, 2));
     assert.equal(localeFor('system', 'pt-PT'), 'pt-br'); assert.equal(localeFor('system', 'zh-TW'), 'en'); assert.equal(localeFor('system', 'nb-NO'), 'nb'); assert.equal(localeFor('system', 'no-NO'), 'nb'); assert.equal(localeFor('system', 'fr-FR'), 'fr');
     assert.deepEqual(await loadTranslations(resolve(__dirname, '..'), '../../private'), {});
 });
@@ -54,4 +55,18 @@ test('existing profiles retain their other settings when defaults are added', ()
     const old = { theme: 'light', port: 4937, maxEvents: 2000 };
     const restored = readPreferences((key, fallback) => Object.hasOwn(old, key) ? old[key] : fallback);
     assert.equal(restored.theme, 'light'); assert.equal(restored.port, 4937); assert.equal(restored.maxEvents, 2000);
+});
+
+
+test('startup visibility is opt-in, typed and compatible with existing settings', () => {
+    assert.equal(defaults.showStatusBarOnStartup, false);
+    assert.equal(readPreferences((_key, fallback) => fallback).showStatusBarOnStartup, false);
+    for (const value of [true, false]) assert.equal(validatePreferences({ ...defaults, showStatusBarOnStartup: value }).showStatusBarOnStartup, value);
+    for (const value of ['true', 1, null, undefined]) {
+        assert.throws(() => validatePreferences({ ...defaults, showStatusBarOnStartup: value }));
+        assert.equal(readPreferences((key, fallback) => key === 'showStatusBarOnStartup' ? value : fallback).showStatusBarOnStartup, false);
+    }
+    const manifest = require('../package.json');
+    assert.ok(manifest.activationEvents.includes('onStartupFinished'));
+    assert.equal(manifest.contributes.configuration.properties['agent-usage-meter.showStatusBarOnStartup'].default, false);
 });

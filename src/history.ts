@@ -19,7 +19,7 @@ export class LocalHistory {
         const worker = this.worker = new Worker(this.workerPath, { workerData: { wasmPath: join(this.workerPath, '..', 'sqlite.wasm') }, resourceLimits: { maxOldGenerationSizeMb: 128 } });
         worker.on('message', (message: { id: number; error?: string; result?: unknown }) => {
             const pending = this.pending.get(message.id); if (!pending) return; this.pending.delete(message.id); clearTimeout(pending.timer);
-            if (message.error) pending.reject(new SetupError(message.error === 'locked' ? 'Local history is in use by another window. Close that collection before retrying. A lock left after a crash requires checking that no writer is running before removal.' : message.error === 'version' ? 'This history database uses an unsupported schema. Keep it intact and use a compatible extension version.' : 'Cannot read or write local history. Check extension storage permissions, free space and the 32 MiB database limit.'));
+            if (message.error) pending.reject(new SetupError(message.error === 'locked' ? 'Local history is in use by another window. Stop collection in that window before retrying. A lock left after a crash requires checking that no writer is running before removal.' : message.error === 'version' ? 'This history database uses an unsupported schema. Keep it intact and use a compatible extension version.' : 'Cannot read or write local history. Check extension storage permissions, free space and the 32 MiB database limit.'));
             else pending.resolve(message.result);
         });
         const failed = () => {

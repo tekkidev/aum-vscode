@@ -436,7 +436,10 @@
   "Show {0} in status bar": "Visa {0} i statusfältet",
   "Counts of tool calls, requests and other observations.": "Antal verktygsanrop, förfrågningar och andra observationer.",
   "Responses with cost": "Svar med kostnad",
-    "Model ranking metric": "Mätvärde för modellrankning",
-    "Responses": "Svar",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Främsta modeller med aktuella filter. Saknade tokenmätningar förblir okända."
+  "Model ranking metric": "Mätvärde för modellrankning",
+  "Responses": "Svar",
+  "Show Agent Usage Meter icon in the status bar on startup": "Visa ikonen för Agent Usage Meter i statusfältet vid start",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "Staplarna jämför de mest använda modellerna som matchar filtren. Det största värdet fyller hela sin stapel.",
+  "None": "Ingen",
+  "Hide measurements in status bar": "Dölj mätningar i statusfältet"
 }

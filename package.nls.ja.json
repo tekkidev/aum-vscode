@@ -34,5 +34,6 @@
   "workspaceTrust.description": "コーディングエージェントの設定とローカルアクティビティの収集には、このワークスペースを信頼してください。",
   "setting.tableRowLimit": "アクティビティ表に表示する最大行数です。保持期間、集計、エクスポートには影響しません。",
   "setting.cursorPort": "Cursor 受信ポート",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "エディターのウィンドウを開いたときに、ダッシュボードを開いたり収集を開始したりせずに Agent Usage Meter を表示します。"
 }

@@ -436,7 +436,10 @@
   "Show {0} in status bar": "Show {0} in status bar",
   "Counts of tool calls, requests and other observations.": "Counts of tool calls, requests and other observations.",
   "Responses with cost": "Responses with cost",
-    "Model ranking metric": "Model ranking metric",
-    "Responses": "Responses",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Top models in the current filters. Missing token measurements stay unknown."
+  "Model ranking metric": "Model ranking metric",
+  "Responses": "Responses",
+  "Show Agent Usage Meter icon in the status bar on startup": "Show Agent Usage Meter icon in the status bar on startup",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "Bars compare the top models matching your filters. The largest value fills its bar.",
+  "None": "None",
+  "Hide measurements in status bar": "Hide measurements in status bar"
 }

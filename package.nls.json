@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Trust this workspace to configure coding agents and collect local activity.",
   "setting.tableRowLimit": "Maximum rows shown in activity tables. Does not change retention, totals or exports.",
   "setting.cursorPort": "Cursor receiver port",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Show Agent Usage Meter when the editor window opens, without opening the dashboard or starting collection."
 }

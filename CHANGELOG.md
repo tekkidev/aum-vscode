@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.7
+
+### Added
+
+- Optional status bar display on startup and a compact icon-and-name mode.
+- Thai, Malay and Indonesian translations.
+
+### Changed
+
+- Improved dashboard and status popup presentation.
+
+### Fixed
+
+- Release saved-history locks when collection stops and restore history when resuming.
+
 ## 0.1.6
 
 ### Added

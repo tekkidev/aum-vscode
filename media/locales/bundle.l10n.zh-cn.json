@@ -436,7 +436,10 @@
   "Show {0} in status bar": "在状态栏显示{0}",
   "Counts of tool calls, requests and other observations.": "工具调用、请求和其他观测的计数。",
   "Responses with cost": "包含费用的响应",
-    "Model ranking metric": "模型排名指标",
-    "Responses": "响应",
-    "Top models in the current filters. Missing token measurements stay unknown.": "当前筛选条件下的排名靠前模型。缺失的令牌测量值保持未知。"
+  "Model ranking metric": "模型排名指标",
+  "Responses": "响应",
+  "Show Agent Usage Meter icon in the status bar on startup": "启动时在状态栏显示 Agent Usage Meter 图标",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "条形图比较符合筛选条件的排名靠前的模型。最大值的条形占满整个宽度。",
+  "None": "无",
+  "Hide measurements in status bar": "隐藏状态栏中的测量值"
 }

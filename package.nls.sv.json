@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Lita på den här arbetsytan för att konfigurera kodningsagenter och samla in lokal aktivitet.",
   "setting.tableRowLimit": "Högsta antal rader i aktivitetstabeller. Ändrar inte lagringstid, summor eller exporter.",
   "setting.cursorPort": "Cursor-mottagarport",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Visa Agent Usage Meter när redigerarfönstret öppnas, utan att öppna instrumentpanelen eller starta insamling."
 }

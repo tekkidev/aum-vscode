@@ -10,6 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright-core');
 const { envelope, log, compactionMetric } = require('./fixtures.cjs');
 const { closeEditor } = require('./editor-lifecycle.cjs');
+const { testWorkspaceHistory } = require('./workspace-history.cjs');
 
 function versionAtLeast(value, minimum) {
     const actual = value.split('.').map(Number); const required = minimum.split('.').map(Number);
@@ -20,6 +21,16 @@ async function freePort() {
     const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
 }
+async function checkStatusChoiceLayout(hover) {
+    const choices = hover.getByRole('link');
+    assert.equal(await choices.first().locator('img').getAttribute('alt'), 'Hide measurements in status bar', 'None is the first choice.');
+    const card = await hover.locator('img').first().boundingBox();
+    const buttons = await Promise.all((await choices.locator('img').all()).map(image => image.boundingBox()));
+    assert.equal(buttons.length, 3);
+    assert.ok(buttons.every(button => Math.abs(button.y - buttons[0].y) < 1), 'All choices stay on one row.');
+    assert.ok(Math.abs(buttons[0].x - card.x) < 1 && Math.abs(buttons[2].x + buttons[2].width - card.x - card.width) < 1, 'The choices fill the popup width.');
+    assert.ok(buttons.reduce((sum, button) => sum + button.width, 0) <= 640.1, 'The row has a maximum width.');
+}
 async function main() {
     const directory = await mkdtemp(join(tmpdir(), 'agent-usage-meter-editor-'));
     const profile = join(directory, 'profile'); const workspace = join(directory, 'workspace');
@@ -28,7 +39,7 @@ async function main() {
     await writeFile(join(profile, 'User', 'settings.json'), JSON.stringify({
         'telemetry.telemetryLevel': 'off', 'window.dialogStyle': 'custom', 'update.mode': 'none', 'extensions.autoUpdate': false,
         'extensions.autoCheckUpdates': false, 'chat.mcp.discovery.enabled': false, 'chat.disableAIFeatures': true,
-        'agent-usage-meter.port': port, 'agent-usage-meter.claudePort': claudePort, 'agent-usage-meter.cursorPort': cursorPort,
+        'agent-usage-meter.showStatusBarOnStartup': true, 'agent-usage-meter.port': port, 'agent-usage-meter.claudePort': claudePort, 'agent-usage-meter.cursorPort': cursorPort,
     }));
     // Register only synthetic settings: no real assistant extension or account is loaded.
     const fixture = join(directory, 'extensions', 'synthetic.assistant-settings'); await mkdir(fixture, { recursive: true });
@@ -88,6 +99,33 @@ async function main() {
         }
         if (!page) throw new Error('The isolated editor window did not open.');
         await page.setViewportSize({ width: 1440, height: 1100 }); await page.locator('.monaco-workbench').waitFor({ timeout: 30000 });
+        if (Object.hasOwn(manifest.contributes.configuration.properties, 'agent-usage-meter.showStatusBarOnStartup')) {
+            const startupStatus = page.locator('.statusbar-item').filter({ hasText: /Agent Usage Meter|AUM/ }).first();
+            await startupStatus.filter({ hasText: /AUM/ }).waitFor({ state: 'visible', timeout: 30000 });
+            assert.ok(!(await startupStatus.innerText()).includes('tokens'));
+            for (const frame of page.frames()) assert.equal(await frame.locator('#receiver-toggle').count(), 0, 'Startup does not open the dashboard.');
+            await startupStatus.click();
+            const startupHover = page.locator('.monaco-hover img[alt*="Local monitoring stopped"]');
+            await startupHover.waitFor({ state: 'visible' });
+            let clickedDashboard;
+            for (let i = 0; i < 300; i++) {
+                for (const frame of page.frames()) if (await frame.locator('#receiver-toggle').count()) { clickedDashboard = frame; break; }
+                if (clickedDashboard) break;
+                await delay(100);
+            }
+            assert.ok(clickedDashboard && await clickedDashboard.locator('#receiver-toggle').isVisible(), 'The status click opens the dashboard together with its popup.');
+            const popup = page.locator('.monaco-hover').filter({ has: page.locator('img[alt*="Local monitoring stopped"]') });
+            await checkStatusChoiceLayout(popup);
+            await popup.getByRole('link', { name: 'Hide measurements in status bar', exact: true }).click();
+            assert.equal((await startupStatus.innerText()).trim(), 'AUM');
+            await page.mouse.move(0, 0); await startupStatus.click();
+            await startupHover.waitFor({ state: 'visible' });
+            await popup.getByRole('link', { name: 'Show Cost in status bar', exact: true }).click();
+            await startupStatus.filter({ hasText: 'Cost unavailable' }).waitFor();
+            await page.mouse.move(0, 0); await startupStatus.click(); await startupHover.waitFor();
+            await popup.getByRole('link', { name: 'Show Tokens in status bar', exact: true }).click();
+            await page.keyboard.press('Escape'); await page.mouse.move(0, 0);
+        }
         await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P');
         const input = page.locator('.quick-input-widget input').first();
         const command = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: 'Agent Usage Meter: Open Dashboard' }).first();
@@ -105,6 +143,10 @@ async function main() {
         }
         if (!dashboard) { await page.screenshot({ path: join(directory, 'editor-failure.png') }); }
         assert.ok(dashboard, 'The actual dashboard webview opened.');
+        if (process.argv.includes('--status-only')) {
+            console.log('PASS: clicking startup status opens the dashboard and popup; None, Cost and Tokens remain selectable without collection.');
+            passed = true; return;
+        }
         await dashboard.waitForFunction(() => document.getElementById('setup-restore').disabled, undefined, { timeout: 15000 });
         await dashboard.evaluate(() => {
             window.syntheticUiState = { busyVersion: 0 };
@@ -173,18 +215,29 @@ async function main() {
             assert.equal(await readFile(join(profile, 'User', 'settings.json'), 'utf8'), beforeInvalid, 'Invalid event limits do not change editor settings.');
             await eventLimit.fill('5000');
         }
+        if (await dashboard.locator('#setting-showStatusBarOnStartup').count()) {
+            assert.equal(await dashboard.locator('#setting-showStatusBarOnStartup').isChecked(), true);
+            await dashboard.locator('#setting-showStatusBarOnStartup').uncheck();
+        }
         await dashboard.locator('#setting-retentionDays').selectOption('7');
         await dashboard.locator('#setting-timeFormat').selectOption('24h');
         await dashboard.locator('#setting-exportFormat').selectOption('sqlite');
         await dashboard.locator('[data-action=settings-apply]').click();
         await dashboard.locator('#settings-panel').waitFor({ state: 'hidden', timeout: 10000 }).catch(async error => { throw new Error(error.message + '\nSettings error: ' + await dashboard.locator('#error').innerText()); });
         assert.equal(JSON.parse(await readFile(join(profile, 'User', 'settings.json'), 'utf8'))['agent-usage-meter.retentionDays'], 7);
+        if (Object.hasOwn(manifest.contributes.configuration.properties, 'agent-usage-meter.showStatusBarOnStartup')) {
+            assert.equal(JSON.parse(await readFile(join(profile, 'User', 'settings.json'), 'utf8'))['agent-usage-meter.showStatusBarOnStartup'], false);
+        }
         assert.equal(JSON.parse(await readFile(join(profile, 'User', 'settings.json'), 'utf8'))['agent-usage-meter.timeFormat'], '24h');
         const storage = join(profile, 'User', 'workspaceStorage');
         const historyRelative = (await readdir(storage, { recursive: true })).find(name => name.endsWith(join('history', 'history.sqlite')));
         assert.ok(historyRelative, 'The installed distribution opens its bundled SQLite worker and WASM.');
         const historyPath = join(storage, historyRelative);
         assert.equal((await readFile(historyPath)).subarray(0, 16).toString(), 'SQLite format 3\0');
+        if (process.argv.includes('--history-only')) {
+            await testWorkspaceHistory({ page, executable, profile, workspace, directory, port, historyPath });
+            passed = true; return;
+        }
         const unappliedClaude = join(directory, 'unapplied-claude', 'settings.json');
         await openProvider('claude');
         await dashboard.locator('#claude-config-path').fill(unappliedClaude);
@@ -502,9 +555,10 @@ async function main() {
             await statusHover.waitFor({ state: 'visible' });
             const statusCards = await statusHover.locator('img').count() > 0;
             if (statusCards) {
+                if (manifest.contributes.configuration.properties['agent-usage-meter.showStatusBarOnStartup']) await checkStatusChoiceLayout(statusHover);
                 const alternative = await statusHover.locator('img').first().getAttribute('alt');
                 for (const label of ['Codex', 'Copilot', 'Claude Code', 'Measured responses']) assert.ok(alternative.includes(label));
-                assert.equal(await statusHover.getByRole('link').count(), 2);
+                assert.equal(await statusHover.getByRole('link').count(), manifest.contributes.configuration.properties['agent-usage-meter.showStatusBarOnStartup'] ? 3 : 2);
             } else {
                 assert.ok(await statusHover.locator('table').count() >= 2, 'Native status hover separates provider measurements into tables.');
                 assert.match(await statusHover.innerText(), /Measured responses/);
@@ -517,7 +571,7 @@ async function main() {
             await appendFile(hoverExportPath, JSON.stringify(event('chat', '7', { 'gen_ai.usage.input_tokens': 0, 'gen_ai.usage.output_tokens': 0 })) + '\n');
             await measuredResponses.filter({ hasText: /^3 measured responses$/ }).waitFor({ state: 'visible' });
             assert.equal(await statusHover.isVisible(), true, 'Live updates preserve the status hover while its item is hovered.');
-            assert.equal(await statusHover.getByRole('link').count(), statusCards ? 2 : 0);
+            assert.equal(await statusHover.getByRole('link').count(), statusCards ? (manifest.contributes.configuration.properties['agent-usage-meter.showStatusBarOnStartup'] ? 3 : 2) : 0);
             assert.equal(await statusHover.locator('em').count(), 0);
             if (!statusCards) assert.ok((await statusHover.innerText()).trim().endsWith('Activity across all sources'));
             assert.equal(await statusHover.locator('hr').count(), 0);
@@ -630,6 +684,7 @@ async function main() {
         await dashboard.locator('#calls').filter({ hasText: /^0$/ }).waitFor({ state: 'visible' });
         assert.ok(!(await readFile(historyPath)).includes(Buffer.from('synthetic_third_tool')), 'Confirmed clear removes persisted events.');
         await page.screenshot({ path: join(tmpdir(), 'agent-usage-meter-editor-setup.png') });
+        if (!marketplaceVersion) await testWorkspaceHistory({ page, executable, profile, workspace, directory, port, token, historyPath });
         passed = true;
         console.log('PASS: simultaneous supported providers, separate receiver credentials, reversible user settings, tabbed setup, split measurements, independent stop/restore, source filters and resume; authenticated exports, privacy opt-out and exact configuration restoration in an isolated editor.');
     } finally {

@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Faites confiance à cet espace de travail pour configurer les agents de programmation et recueillir leur activité locale.",
   "setting.tableRowLimit": "Nombre maximal de lignes affichées dans les tableaux d’activité. Ne modifie ni la conservation, ni les totaux, ni les exports.",
   "setting.cursorPort": "Port du récepteur Cursor",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Afficher Agent Usage Meter à l’ouverture de la fenêtre de l’éditeur, sans ouvrir le tableau de bord ni démarrer la collecte."
 }

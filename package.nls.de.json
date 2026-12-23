@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Vertrauen Sie diesem Arbeitsbereich, um Coding-Agenten zu konfigurieren und lokale Aktivitäten zu erfassen.",
   "setting.tableRowLimit": "Maximale Zeilenzahl in Aktivitätstabellen. Ändert weder Aufbewahrung noch Summen oder Exporte.",
   "setting.cursorPort": "Cursor-Empfängerport",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Agent Usage Meter beim Öffnen des Editorfensters anzeigen, ohne das Dashboard zu öffnen oder die Erfassung zu starten."
 }

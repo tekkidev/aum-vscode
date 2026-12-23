@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import { statusCommands, StatusDisplay, statusSummary } from './status-summary';
+import { statusCommands, StatusDisplay, StatusMetric, statusSummary } from './status-summary';
 import { targetPathDetails } from './target-path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -55,6 +55,10 @@ class Dashboard {
     private draftRevision = 0;
     private readonly dirtyPanels = new Set<'settings' | Provider>();
     private historyTimer?: ReturnType<typeof setTimeout>;
+    private historyWork: Promise<unknown> = Promise.resolve();
+    private historyDetached = false;
+    private historyBaseline?: HistorySnapshot;
+    private pendingHistory?: HistorySnapshot;
     private activeSince?: number;
     private noticeText?: string;
     private noticeProvider?: Provider;
@@ -83,8 +87,9 @@ class Dashboard {
     private historyErrorText?: string;
     private get historyError(): string | undefined { return this.historyErrorText; }
     private set historyError(value: string | undefined) {
-        this.historyErrorText = value;
+        const previous = this.historyErrorText; this.historyErrorText = value;
         if (value) this.error = value;
+        else if (previous && this.error === previous) this.error = undefined;
     }
     private readonly maintenance: ReturnType<typeof setInterval>;
     private copiedTarget?: { id: string; expiresAt: number };
@@ -138,12 +143,15 @@ class Dashboard {
     private disposed = false;
     private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
     private statusDisplay: StatusDisplay = 'tokens';
+    private statusMetric: StatusMetric = 'tokens';
     private statusDisplayChange = Promise.resolve();
     private statusTooltip?: string;
     constructor(private readonly context: vscode.ExtensionContext) {
         this.preferences = readPreferences((key, fallback) => vscode.workspace.getConfiguration('agent-usage-meter').get(key, fallback));
         this.history = new LocalHistory(join(context.extensionUri.fsPath, 'dist', 'history-worker.cjs'), context.storageUri ? join(context.storageUri.fsPath, 'history') : undefined);
-        if (context.workspaceState.get<unknown>('agent-usage-meter.statusDisplay') === 'cost') this.statusDisplay = 'cost';
+        const statusDisplay = context.workspaceState.get<unknown>('agent-usage-meter.statusDisplay');
+        if (statusDisplay === 'cost' || statusDisplay === 'none') this.statusDisplay = statusDisplay;
+        if (statusDisplay === 'cost' || (statusDisplay === 'none' && context.workspaceState.get<unknown>('agent-usage-meter.statusMetric') === 'cost')) this.statusMetric = 'cost';
         if (context.workspaceState.get<unknown>('agent-usage-meter.modelRanking') === 'responses') this.modelRanking = 'responses';
         const chartMinutes = context.workspaceState.get<unknown>('agent-usage-meter.chartMinutes');
         if (typeof chartMinutes === 'number' && [15, 30, 60].includes(chartMinutes)) this.chartMinutes = chartMinutes;
@@ -181,7 +189,7 @@ class Dashboard {
                 stop: async () => { const receiver = this.claudeReceiver; this.claudeReceiver = undefined; await receiver?.stop(); },
             },
         });
-        this.status.command = 'agent-usage-meter.open'; this.status.text = '$(telescope) Agent Usage Meter';
+        this.status.command = 'agent-usage-meter.statusOpen'; this.status.text = '$(telescope) Agent Usage Meter';
         this.status.tooltip = 'Agent Usage Meter - ' + this.t('Local monitoring stopped'); this.status.show();
         context.subscriptions.push(vscode.window.onDidChangeActiveColorTheme(() => this.post()));
         context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
@@ -208,15 +216,23 @@ class Dashboard {
         this.statusDisplayChange = this.statusDisplayChange.then(async () => {
             await this.ready;
             if (this.disposed || mode === this.statusDisplay) return;
+            if (mode === 'none') await this.context.workspaceState.update('agent-usage-meter.statusMetric', this.statusMetric);
             await this.context.workspaceState.update('agent-usage-meter.statusDisplay', mode);
+            if (mode !== 'none') this.statusMetric = mode;
             this.statusDisplay = mode; this.post();
         }).catch(error => { this.error = actionError(error); this.post(); });
         return this.statusDisplayChange;
     }
-    show(): void {
-        if (this.panel) { this.panel.reveal(); return; }
+    async showFromStatus(): Promise<void> {
+        await this.ready;
+        if (this.disposed) return;
+        this.show(true);
+        await vscode.commands.executeCommand('workbench.action.showHover');
+    }
+    show(preserveFocus = false): void {
+        if (this.panel) { this.panel.reveal(undefined, preserveFocus); return; }
         const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
-        const panel = vscode.window.createWebviewPanel('agent-usage-meter.dashboard', 'Agent Usage Meter', vscode.ViewColumn.One,
+        const panel = vscode.window.createWebviewPanel('agent-usage-meter.dashboard', 'Agent Usage Meter', { viewColumn: vscode.ViewColumn.One, preserveFocus },
             { enableScripts: true, localResourceRoots: [media] });
         this.panel = panel;
         const resource = (file: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(media, file)).toString();
@@ -300,7 +316,8 @@ class Dashboard {
         if (this.busy || this.disposed) { return; }
         this.busy = true; await this.ready;
         if (this.disposed) { this.busy = false; return; }
-        if (!this.historyError) this.error = undefined; else if (!this.error) this.error = this.historyError;
+        if (!this.historyError || ['start', 'toggle', 'provider-toggle'].includes(action)) this.error = undefined;
+        else if (!this.error) this.error = this.historyError;
         this.notice = undefined; this.post();
         try {
             const selected = object(options)?.provider;
@@ -388,7 +405,11 @@ class Dashboard {
             }
         } catch (error) {
             this.error = actionError(error);
-        } finally { this.updateActiveTime(); this.busy = false; this.post(); }
+        } finally {
+            try { if (!this.collecting) await this.releaseHistory(); }
+            catch (error) { this.historyError = actionError(error); }
+            this.updateActiveTime(); this.busy = false; this.post();
+        }
     }
     private closeViews(): void { this.settingsOpen = false; this.aboutOpen = false; this.setupTab = undefined; }
     private isSetupUpdate(selected: Provider): boolean {
@@ -440,6 +461,7 @@ class Dashboard {
     private async start(): Promise<void> {
         if (this.receiver) { return; }
         if (!vscode.workspace.isTrusted) { throw new SetupError('Open a trusted workspace before starting collection.'); }
+        await this.acquireHistory();
         let token = await withSecretStorage(() => this.context.secrets.get('agent-usage-meter.receiver.token'));
         if (!token || !/^[a-f0-9]{64}$/.test(token)) {
             token = randomBytes(32).toString('hex'); const credential = token;
@@ -468,7 +490,7 @@ class Dashboard {
     }
     private async startClaude(applyingSettings = false): Promise<void> {
         if (this.claudeReceiver || this.disposed) return;
-        this.requireTrust();
+        this.requireTrust(); await this.acquireHistory();
         const status = await this.claudeConfiguration.status();
         if (status.conflict) throw new SetupError('Resolve external configuration changes in Agent setup before starting collection.');
         if (!applyingSettings && !status.configured) throw new SetupError('Apply and start to configure this integration.');
@@ -526,7 +548,7 @@ class Dashboard {
     }
     private async startCursor(applyingSettings = false): Promise<void> {
         if (this.cursorReceiver || this.disposed) return;
-        this.requireTrust();
+        this.requireTrust(); await this.acquireHistory();
         const status = await this.cursorConfiguration.status(this.hookCommand('cursor'));
         if (status.conflict) throw new SetupError('Resolve external configuration changes in Agent setup before starting collection.');
         if (!applyingSettings && !status.configured) throw new SetupError('Apply and start to configure this integration.');
@@ -590,8 +612,9 @@ class Dashboard {
     private async restoreCursor(): Promise<void> {
         this.requireTrust(); const status = await this.cursorConfiguration.status(this.hookCommand('cursor'));
         if (status.options) this.checkCursorUnsaved(status.options);
-        await this.cursorConfiguration.restore(); await this.stopProvider('cursor'); await this.rememberProvider('cursor', false);
-        this.cursorAdapter.setObservation({}); this.store.redactTargets({}, 'cursor'); await this.setupCursor(); await this.saveHistory();
+        await this.acquireHistory(); await this.cursorConfiguration.restore();
+        this.cursorAdapter.setObservation({}); this.store.redactTargets({}, 'cursor');
+        await this.stopProvider('cursor'); await this.rememberProvider('cursor', false); await this.setupCursor();
         this.setupNotice('cursor', 'Previous Cursor hooks restored and collection stopped.');
     }
     private requireTrust(): void {
@@ -599,7 +622,7 @@ class Dashboard {
     }
     private async startAssistant(): Promise<void> {
         if (this.disposed || this.assistantReader?.running) return;
-        this.requireTrust();
+        this.requireTrust(); await this.acquireHistory();
         const path = await this.assistantConfiguration.capturePath();
         let key = await withSecretStorage(() => this.context.secrets.get('agent-usage-meter.assistant.identity'));
         if (!key || !/^[a-f0-9]{64}$/.test(key)) {
@@ -661,14 +684,20 @@ class Dashboard {
         await this.collection.start(selected);
         if (!this.disposed) await this.rememberProvider(selected, true);
     }
-    private async stopProvider(selected: Provider): Promise<void> { await this.collection.stop(selected); }
+    private async stopProvider(selected: Provider): Promise<void> {
+        try { await this.collection.stop(selected); }
+        finally { if (!this.collecting) await this.releaseHistory(); }
+    }
     private async stopCodex(): Promise<void> {
         const receiver = this.receiver; this.receiver = undefined;
         const helperPath = this.helperPath; this.helperPath = undefined;
         try { await receiver?.stop(); }
         finally { if (helperPath) await rm(helperPath, { force: true }); }
     }
-    private async stop(): Promise<void> { await this.collection.stopAll(); }
+    private async stop(): Promise<void> {
+        try { await this.collection.stopAll(); }
+        finally { if (!this.collecting) await this.releaseHistory(); }
+    }
     private async openSetup(selected: Provider, refresh = true): Promise<void> {
         this.closeViews(); this.setupTab = selected;
         if (selected === 'codex' && (refresh || !this.setupView)) await this.setup();
@@ -735,6 +764,7 @@ class Dashboard {
         if (!status.managed || !status.options) {
             if (status.hook !== 'installed') throw new SetupError('Apply configuration before installing the target hook.');
             this.checkUnsaved({ ...this.defaultOptions(), path });
+            await this.acquireHistory();
             await this.configuration.removeUnmanagedHook(path, this.hookCommand());
             this.adapter.setObservation({}); this.store.redactTargets({}, 'codex');
             this.setupNotice('codex', 'Target observation hook removed.');
@@ -755,6 +785,7 @@ class Dashboard {
     private async restoreSetup(): Promise<void> {
         const status = await this.configuration.status();
         if (status.options) { this.checkUnsaved(status.options); }
+        await this.acquireHistory();
         await this.configuration.restore();
         if (this.setupView) {
             // Restore clears the previous opt-in draft while retaining the selected user file for hook inspection.
@@ -771,33 +802,77 @@ class Dashboard {
     private snapshot(): HistorySnapshot {
         return safeSnapshot({ events: this.store.snapshot(), spans: this.assistantAdapter.snapshot() }, (this.preferences.retentionDays || 1) * 86400000, this.preferences.maxEvents);
     }
-    private async configureHistory(preferences: Preferences): Promise<void> {
-        if (this.historyTimer) clearTimeout(this.historyTimer); this.historyTimer = undefined;
-        // Resolve optional-name consent before restoring any persisted records. A locked keyring must fail closed.
-        const observation = preferences.retentionDays ? await this.configuration.observationOptions() : undefined;
-        const cursorObservation = preferences.retentionDays ? await this.cursorConfiguration.observationOptions() : undefined;
-        const restored = await this.history.configure(preferences.retentionDays, preferences.maxEvents); this.historyError = undefined;
-        this.preferences = preferences;
-        this.language = localeFor(preferences.language, vscode.env?.language || 'en');
-        this.messages = await loadTranslations(this.context.extensionUri.fsPath, this.language);
-        this.store.configure((preferences.retentionDays || 1) * 86400000, preferences.maxEvents);
-        this.assistantAdapter.configure((preferences.retentionDays || 1) * 86400000);
-        if (restored) {
-            this.store.restore(restored.events); this.assistantAdapter.restore(restored.spans);
-            this.adapter.setObservation(observation || {}); this.store.redactTargets(observation || {}, 'codex');
-            this.cursorAdapter.setObservation(cursorObservation || {}); this.store.redactTargets(cursorObservation || {}, 'cursor');
-            await this.saveHistory();
+    private historyOperation<T>(operation: () => Promise<T>): Promise<T> {
+        const result = this.historyWork.then(operation);
+        this.historyWork = result.catch(() => {});
+        return result;
+    }
+    private async acquireHistory(): Promise<void> {
+        if (this.disposed) throw new SetupError('Collection is stopping. Reopen the dashboard before retrying.');
+        if (this.preferences.retentionDays && !this.history.enabled) await this.configureHistory(this.preferences, true);
+    }
+    private configureHistory(preferences: Preferences, hold = false): Promise<void> {
+        return this.historyOperation(async () => {
+            if (this.historyTimer) clearTimeout(this.historyTimer); this.historyTimer = undefined;
+            try {
+                // Resolve optional-name consent before restoring any persisted records. A locked keyring must fail closed.
+                const observation = preferences.retentionDays ? await this.configuration.observationOptions() : undefined;
+                const cursorObservation = preferences.retentionDays ? await this.cursorConfiguration.observationOptions() : undefined;
+                if (this.disposed) return;
+                const replace = this.historyDetached && !!this.preferences.retentionDays && !this.history.enabled;
+                const restored = await this.history.configure(preferences.retentionDays, preferences.maxEvents);
+                this.preferences = preferences;
+                this.language = localeFor(preferences.language, vscode.env?.language || 'en');
+                this.messages = await loadTranslations(this.context.extensionUri.fsPath, this.language);
+                this.store.configure((preferences.retentionDays || 1) * 86400000, preferences.maxEvents);
+                this.assistantAdapter.configure((preferences.retentionDays || 1) * 86400000);
+                if (restored) {
+                    // A released window's snapshot may predate another window's updates or clear operation.
+                    if (replace) { this.store.clear(); this.assistantAdapter.clear(); this.adapter.resetMetrics(); }
+                    if (this.pendingHistory) { this.store.restore(this.pendingHistory.events); this.assistantAdapter.restore(this.pendingHistory.spans); }
+                    this.store.restore(restored.events); this.assistantAdapter.restore(restored.spans);
+                    this.adapter.setObservation(observation || {}); this.store.redactTargets(observation || {}, 'codex');
+                    this.cursorAdapter.setObservation(cursorObservation || {}); this.store.redactTargets(cursorObservation || {}, 'cursor');
+                    await this.flushHistory();
+                } else { this.historyDetached = false; this.historyBaseline = undefined; this.pendingHistory = undefined; }
+                this.historyError = undefined;
+            } finally { if ((!hold && !this.collecting) || this.disposed) await this.closeHistory(); }
+        });
+    }
+    private async flushHistory(): Promise<void> {
+        const snapshot = this.snapshot();
+        try { await this.history.save(snapshot); this.historyBaseline = snapshot; this.pendingHistory = undefined; this.historyError = undefined; }
+        catch (error) {
+            // Keep only unsaved changes, so a later retry cannot resurrect unchanged, deleted history.
+            const changed = <T extends { id: string }>(current: T[], previous: T[]) => {
+                const before = new Map(previous.map(record => [record.id, JSON.stringify(record)]));
+                return current.filter(record => before.get(record.id) !== JSON.stringify(record));
+            };
+            this.pendingHistory = { events: changed(snapshot.events, this.historyBaseline?.events || []), spans: changed(snapshot.spans, this.historyBaseline?.spans || []) };
+            this.historyError = actionError(error); throw error;
         }
     }
-    private async saveHistory(): Promise<void> {
-        if (!this.history.enabled && !this.preferences.retentionDays) return;
-        if (this.historyTimer) clearTimeout(this.historyTimer); this.historyTimer = undefined;
-        if (this.preferences.retentionDays && !this.history.enabled) throw new SetupError('Local history is not active. Reopen Settings and apply a supported retention mode.');
-        await this.history.save(this.snapshot()); this.historyError = undefined;
+    private async closeHistory(): Promise<void> {
+        if (this.history.enabled) this.historyDetached = true;
+        await this.history.close();
+    }
+    private releaseHistory(): Promise<void> {
+        return this.historyOperation(async () => {
+            if (this.historyTimer) clearTimeout(this.historyTimer); this.historyTimer = undefined;
+            try { if (this.history.enabled) await this.flushHistory(); }
+            finally { await this.closeHistory(); }
+        });
+    }
+    private saveHistory(): Promise<void> {
+        return this.historyOperation(async () => {
+            if (this.historyTimer) clearTimeout(this.historyTimer); this.historyTimer = undefined;
+            if (this.history.enabled) await this.flushHistory();
+        });
     }
     private async clearHistory(): Promise<void> {
         const yes = await vscode.window.showWarningMessage(this.t('Clear retained activity and local history? Existing exports and agent source files are kept.'), { modal: true }, this.t('Clear history'));
         if (yes !== this.t('Clear history')) return;
+        await this.acquireHistory();
         this.store.clear(); this.assistantAdapter.clear(); this.adapter.resetMetrics(); await this.saveHistory();
         this.notice = 'History cleared.';
     }
@@ -808,6 +883,7 @@ class Dashboard {
         const selected = await vscode.window.showSaveDialog({ saveLabel: this.t('Export history'), defaultUri: vscode.Uri.file(join(homedir(), 'agent-usage-meter-' + new Date().toISOString().slice(0, 10) + '.' + format)), filters: { [String(format).toUpperCase()]: [String(format)] } });
         if (!selected) return;
         if (selected.scheme !== 'file') throw new SetupError('Choose a local file for exported history.');
+        await this.acquireHistory();
         await writeExport(selected.fsPath, async () => {
             const snapshot = this.snapshot();
             return format === 'sqlite' ? this.history.exportSqlite(snapshot) : exportText(snapshot, format as 'json' | 'csv');
@@ -864,7 +940,7 @@ class Dashboard {
         this.updateActiveTime();
         const kind = vscode.window.activeColorTheme.kind;
         const theme = kind === vscode.ColorThemeKind.Light ? 'light' : kind === vscode.ColorThemeKind.HighContrast ? 'highContrast' : kind === vscode.ColorThemeKind.HighContrastLight ? 'highContrastLight' : 'dark';
-        const summary = statusSummary(this.store.snapshot(), this.collecting, (source, ...args) => this.t(source, ...args), this.language, { display: this.statusDisplay, theme, sources: {
+        const summary = statusSummary(this.store.snapshot(), this.collecting, (source, ...args) => this.t(source, ...args), this.language, { display: this.statusDisplay, metric: this.statusMetric, theme, sources: {
             codex: { running: !!this.receiver, endpoint: this.receiver?.endpoint },
             copilot: { running: !!this.assistantReader?.running },
             claude: { running: !!this.claudeReceiver, endpoint: this.claudeReceiver?.endpoint },
@@ -900,12 +976,15 @@ class Dashboard {
 }
 let dashboard: Dashboard | undefined;
 export function activate(context: vscode.ExtensionContext): void {
-    const app = dashboard = new Dashboard(context);
-    context.subscriptions.push(vscode.commands.registerCommand('agent-usage-meter.open', () => app.show()));
-    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.tokens, () => app.setStatusDisplay('tokens')));
-    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.cost, () => app.setStatusDisplay('cost')));
+    const app = () => dashboard ??= new Dashboard(context);
+    context.subscriptions.push(vscode.commands.registerCommand('agent-usage-meter.open', () => app().show()));
+    context.subscriptions.push(vscode.commands.registerCommand('agent-usage-meter.statusOpen', () => app().showFromStatus()));
+    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.none, () => app().setStatusDisplay('none')));
+    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.tokens, () => app().setStatusDisplay('tokens')));
+    context.subscriptions.push(vscode.commands.registerCommand(statusCommands.cost, () => app().setStatusDisplay('cost')));
     for (const action of ['start', 'stop', 'setup', 'clear', 'assistant-setup', 'settings']) {
-        context.subscriptions.push(vscode.commands.registerCommand(`agent-usage-meter.${action}`, async () => { app.show(); await app.run(action); }));
+        context.subscriptions.push(vscode.commands.registerCommand(`agent-usage-meter.${action}`, async () => { const current = app(); current.show(); await current.run(action); }));
     }
+    if (vscode.workspace.isTrusted && vscode.workspace.getConfiguration('agent-usage-meter').get<boolean>('showStatusBarOnStartup', false) === true) app();
 }
 export async function deactivate(): Promise<void> { await dashboard?.dispose(); dashboard = undefined; }

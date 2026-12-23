@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Oznacz ten obszar roboczy jako zaufany, aby konfigurować agentów programistycznych i zbierać lokalną aktywność.",
   "setting.tableRowLimit": "Maksymalna liczba wierszy w tabelach aktywności. Nie zmienia przechowywania, podsumowań ani eksportów.",
   "setting.cursorPort": "Port odbiornika Cursor",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Pokaż Agent Usage Meter po otwarciu okna edytora, bez otwierania panelu ani uruchamiania zbierania danych."
 }

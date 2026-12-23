@@ -436,7 +436,10 @@
   "Show {0} in status bar": "Mostrar {0} na barra de status",
   "Counts of tool calls, requests and other observations.": "Contagens de chamadas de ferramentas, solicitações e outras observações.",
   "Responses with cost": "Respostas com custo",
-    "Model ranking metric": "Métrica de classificação de modelos",
-    "Responses": "Respostas",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Principais modelos nos filtros atuais. Medições de tokens ausentes permanecem desconhecidas."
+  "Model ranking metric": "Métrica de classificação de modelos",
+  "Responses": "Respostas",
+  "Show Agent Usage Meter icon in the status bar on startup": "Mostrar o ícone do Agent Usage Meter na barra de status ao iniciar",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "As barras comparam os principais modelos que correspondem aos filtros. O maior valor preenche toda a sua barra.",
+  "None": "Nenhum",
+  "Hide measurements in status bar": "Ocultar medições na barra de status"
 }
