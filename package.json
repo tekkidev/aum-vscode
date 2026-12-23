@@ -2,7 +2,7 @@
   "name": "agent-usage-meter",
   "displayName": "Agent Usage Meter",
   "description": "Explore coding-agent activity, tool calls, token usage and latency. Local monitoring for Codex, GitHub Copilot, Claude Code and Cursor.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "vadikus",
   "private": true,
   "author": {
@@ -134,7 +134,10 @@
             "da",
             "ja",
             "ko",
-            "zh-CN"
+            "zh-CN",
+            "th",
+            "ms",
+            "id"
           ],
           "default": "system",
           "description": "%setting.language%"
@@ -245,6 +248,12 @@
           "scope": "machine",
           "restricted": true,
           "description": "%setting.cursorPort%"
+        },
+        "agent-usage-meter.showStatusBarOnStartup": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "%setting.showStatusBarOnStartup%"
         }
       }
     }
@@ -288,5 +297,8 @@
   "homepage": "https://aum.vadim.dev",
   "bugs": {
     "url": "https://github.com/tekkidev/aum-vscode/issues"
-  }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ]
 }

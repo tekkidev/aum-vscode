@@ -527,7 +527,8 @@
             item.append(heading, track); return item;
         }));
         if (focusedModel) [...byId('model-ranking').children].find(item => item.dataset.modelKey === focusedModel)?.focus({ preventScroll: true });
-        set('ranking-detail', models.length ? 'Top models in the current filters. Missing token measurements stay unknown.' : 'No measured responses');
+        set('ranking-detail', 'No measured responses');
+        byId('ranking-detail').hidden = models.length > 0;
     }
     const relativeObservation = timestamp => {
         if (timestamp === undefined) return t('No retained activity');
@@ -631,14 +632,15 @@
             const name = document.createElement('strong'); name.textContent = providerName(group.adapter);
             const status = document.createElement('span'); status.className = 'freshness-status'; status.dataset.running = String(providerRunning(group.adapter));
             status.textContent = t(providerRunning(group.adapter) ? 'Collecting' : state.enabledProviders?.includes(group.adapter) ? 'Paused' : configured[group.adapter] ? 'Stopped' : 'Not configured'); header.append(name, status);
-            const chart = svgNode('svg', { viewBox: '0 0 288 14', preserveAspectRatio: 'none', class: 'freshness-heatmap', role: 'img', tabindex: '0', 'aria-label': providerName(group.adapter) + ' · ' + t('Last 60 minutes') + ' · ' + t('Observations') + ': ' + format(group.buckets.reduce((sum, bucket) => sum + bucket.count, 0)) });
+            const chart = svgNode('svg', { viewBox: '0 0 286 10', width: 286, height: 10, preserveAspectRatio: 'xMinYMin meet', class: 'freshness-heatmap', role: 'img', tabindex: '0', 'aria-label': providerName(group.adapter) + ' · ' + t('Last 60 minutes') + ' · ' + t('Observations') + ': ' + format(group.buckets.reduce((sum, bucket) => sum + bucket.count, 0)) });
             group.buckets.forEach((bucket, index) => {
-                const tile = svgNode('rect', { x: index * 12, y: 0, width: 9, height: 14, rx: 2, class: bucket.count ? 'heat-observed' : 'heat-empty', opacity: bucket.count ? .3 + .7 * bucket.count / peak : 1 });
+                const tile = svgNode('rect', { x: index * 12, y: 0, width: 10, height: 10, rx: 2, class: bucket.count ? 'heat-observed' : 'heat-empty', opacity: bucket.count ? .3 + .7 * bucket.count / peak : 1 });
                 tile.append(svgNode('title', {}, new Date(bucket.start).toLocaleTimeString(state.locale) + ' - ' + new Date(bucket.end).toLocaleTimeString(state.locale) + ' · ' + t('Observations') + ': ' + format(bucket.count))); chart.append(tile);
             });
             const seen = document.createElement('span'); seen.className = 'freshness-seen'; if (group.last !== undefined) seen.dataset.observedAt = String(group.last); seen.textContent = relativeObservation(group.last);
             seen.title = group.last === undefined ? t('No retained activity') : t('Last seen') + ': ' + new Date(group.last).toLocaleString(state.locale);
-            container.append(header, chart, seen); return container;
+            const scroll = document.createElement('div'); scroll.className = 'freshness-scroll'; scroll.append(chart);
+            container.append(header, scroll, seen); return container;
         }));
     }
     const percentage = value => value === undefined ? '—' : format(value) + '%';
@@ -1068,7 +1070,7 @@
     byId('setting-maxEvents').addEventListener('input', () => {
         if (byId('setting-maxEvents').validity.valid) byId('setting-maxEvents').removeAttribute('aria-invalid');
     });
-    const settingValues = () => Object.fromEntries([ 'theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'tableRowLimit', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'cursorPort', 'exportFormat'].map(key => [key, ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
+    const settingValues = () => Object.fromEntries([ 'theme', 'language', 'timeFormat', 'retentionDays', 'maxEvents', 'tableRowLimit', 'latencyWarningMs', 'chartMinutes', 'defaultSource', 'port', 'claudePort', 'cursorPort', 'exportFormat', 'showStatusBarOnStartup'].map(key => [key, key === 'showStatusBarOnStartup' ? byId('setting-' + key).checked : ['theme', 'language', 'timeFormat', 'defaultSource', 'exportFormat'].includes(key) ? byId('setting-' + key).value : Number(byId('setting-' + key).value)]));
     const setupValues = () => { const files = document.querySelector('[name=observation]:checked').value === 'files'; return { path: byId('config-path').value, disableAnalytics: byId('disable-analytics').checked, disableFeedback: byId('disable-feedback').checked, files, fileNames: files && byId('file-names').checked, domains: files && byId('domain-names').checked }; };
     function hasDraft(panel) {
         const current = panel === 'cursor' ? cursorValues() : panel === 'settings' ? settingValues() : panel === 'codex' ? setupValues() : panel === 'claude' ? claudeValues() : byId('assistant-mode').value;

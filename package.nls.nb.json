@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Stol på dette arbeidsområdet for å konfigurere kodeagenter og samle inn lokal aktivitet.",
   "setting.tableRowLimit": "Maksimalt antall rader i aktivitetstabeller. Endrer ikke lagringstid, summer eller eksporter.",
   "setting.cursorPort": "Cursor-mottakerport",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Vis Agent Usage Meter når redigeringsvinduet åpnes, uten å åpne dashbordet eller starte innsamling."
 }

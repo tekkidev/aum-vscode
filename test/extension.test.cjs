@@ -11,7 +11,7 @@ const { runInNewContext } = require('node:vm');
 const { setImmediate: tick } = require('node:timers/promises');
 
 function fixture(overrides = {}) {
-    const status = { show() {}, dispose() {} }; const themeListeners = new Set(); const activeColorTheme = { kind: overrides.theme || 2 };
+    let panels = 0; const status = { shown: 0, show() { this.shown++; }, dispose() {} }; const themeListeners = new Set(); const activeColorTheme = { kind: overrides.theme || 2 };
     const commands = new Map(); const executed = []; const copied = []; const states = []; const notices = []; const dialogs = []; const receivers = [];
     const secret = 'a'.repeat(64); const vault = overrides.vault || new Map([['agent-usage-meter.receiver.token', secret]]);
     const files = new Map(overrides.exportExisting ? [[overrides.exportPath, 'old export']] : []); const workspaceState = overrides.workspaceState || new Map(); const readers = []; let stored = 0; let receive; let response = overrides.response; const settings = new Map(Object.entries(overrides.preferences || {}));
@@ -50,7 +50,7 @@ function fixture(overrides = {}) {
         commands: { executeCommand: async (...args) => { executed.push(args); if (overrides.revealError) throw overrides.revealError; }, registerCommand: (name, callback) => { commands.set(name, callback); return { dispose() {} }; } },
         window: {
             activeColorTheme, onDidChangeActiveColorTheme: callback => { themeListeners.add(callback); return { dispose() { themeListeners.delete(callback); } }; },
-            createWebviewPanel: () => panel, createStatusBarItem: () => status,
+            createWebviewPanel: () => { panels++; return panel; }, createStatusBarItem: () => status,
             showOpenDialog: async () => undefined, showWarningMessage: async (text, ...choices) => { notices.push(text); dialogs.push({ text, choices }); return response; },
             showInformationMessage: async (text, options) => { dialogs.push({ text, options }); return undefined; },
             showSaveDialog: async () => overrides.exportPath ? { scheme: overrides.exportScheme || 'file', fsPath: overrides.exportPath } : undefined,
@@ -89,7 +89,7 @@ function fixture(overrides = {}) {
             delete: async key => { vault.delete(key); },
         },
     });
-    return { status, changeTheme: kind => { activeColorTheme.kind = kind; for (const listener of themeListeners) listener(activeColorTheme); }, settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
+    return { status, panelCount: () => panels, changeTheme: kind => { activeColorTheme.kind = kind; for (const listener of themeListeners) listener(activeColorTheme); }, settings, dialogs, executed, repost: () => receive({ type: 'ready' }), draft: (panel, dirty) => receive({ type: 'draft', panel, dirty }), respond: value => { response = value; }, workspaceState, readers, copied, act: async (action, options) => {
         receive({ type: 'action', action, options });
         const deadline = Date.now() + 3000;
         do { await tick(); if (!states.at(-1)?.busy) return; } while (Date.now() < deadline);
@@ -998,8 +998,8 @@ test('status bar uses local SVG cards and trusts only its display choices', asyn
         await app.run('start'); app.receivers[0].store.add([{ id: 'a'.repeat(24), adapter: 'codex', kind: 'model', timestamp: Date.now(), outcome: 'success', inputTokens: 100, outputTokens: 20 }]);
         await app.run('open'); app.repost(); await tick();
         assert.match(app.status.text, /120 tokens/); assert.match(app.status.accessibilityInformation.label, /Measured responses: 1/);
-        assert.deepEqual(Array.from(app.status.tooltip.isTrusted.enabledCommands), ['agent-usage-meter.statusTokens', 'agent-usage-meter.statusCost']);
-        assert.equal(app.status.tooltip.supportHtml, false); assert.equal(app.status.tooltip.supportThemeIcons, true); assert.equal(app.status.command, 'agent-usage-meter.open');
+        assert.deepEqual(Array.from(app.status.tooltip.isTrusted.enabledCommands), ['agent-usage-meter.statusTokens', 'agent-usage-meter.statusCost', 'agent-usage-meter.statusNone']);
+        assert.equal(app.status.tooltip.supportHtml, false); assert.equal(app.status.tooltip.supportThemeIcons, true); assert.equal(app.status.command, 'agent-usage-meter.statusOpen');
         const previous = app.status.tooltip; app.repost(); await tick(); assert.equal(app.status.tooltip, previous, 'Unchanged data keeps the existing hover.');
         app.changeTheme(1); assert.notEqual(app.status.tooltip.value, previous.value, 'The rendered card follows the editor theme.');
     } finally { await app.close(); }
@@ -1036,3 +1036,249 @@ test('model ranking metric persists across recreation, rejects invalid actions a
         assert.equal(reopened.last().modelRanking, 'responses'); assert.equal(isolated.last().modelRanking, 'tokens');
     } finally { await reopened.close(); await isolated.close(); }
 });
+
+
+test('startup stays idle by default and commands create one dashboard instance', async () => {
+    const app = fixture();
+    try {
+        assert.equal(app.status.shown, 0); assert.equal(app.panelCount(), 0);
+        assert.equal(app.receivers.length, 0); assert.equal(app.readers.length, 0); assert.equal(app.stores(), 0);
+        await app.run('open'); await app.run('open');
+        assert.equal(app.status.shown, 1); assert.equal(app.panelCount(), 1);
+        assert.equal(app.receivers.length, 0); assert.equal(app.readers.length, 0);
+    } finally { await app.close(); }
+});
+
+test('startup opt-in shows the status without opening a panel or resuming saved collectors', async () => {
+    const workspaceState = new Map([['agent-usage-meter.collection.providers', ['codex', 'claude', 'copilot', 'cursor']]]);
+    const app = fixture({ preferences: { showStatusBarOnStartup: true }, workspaceState });
+    try {
+        assert.equal(app.status.shown, 1); assert.equal(app.panelCount(), 0);
+        assert.equal(app.receivers.length, 0); assert.equal(app.readers.length, 0); assert.equal(app.stores(), 0);
+        await app.run('statusTokens');
+        assert.equal(app.panelCount(), 0); assert.equal(app.states.length, 0);
+        assert.match(app.status.accessibilityInformation.label, /Local monitoring stopped/);
+    } finally { await app.close(); }
+    const restricted = fixture({ trusted: false, preferences: { showStatusBarOnStartup: true } });
+    try { assert.equal(restricted.status.shown, 0); assert.equal(restricted.receivers.length, 0); }
+    finally { await restricted.close(); }
+});
+
+test('startup visibility preference persists and applies on the next activation', async () => {
+    const app = fixture(); let saved;
+    try {
+        await app.run('settings');
+        await app.act('settings-apply', { ...require('../out/preferences').defaults, showStatusBarOnStartup: true });
+        assert.equal(app.settings.get('showStatusBarOnStartup'), true); assert.equal(app.last().settingsOpen, false);
+        assert.equal(app.receivers.length, 0); saved = Object.fromEntries(app.settings);
+    } finally { await app.close(); }
+    const reopened = fixture({ preferences: saved });
+    try { assert.equal(reopened.status.shown, 1); assert.equal(reopened.panelCount(), 0); assert.equal(reopened.receivers.length, 0); }
+    finally { await reopened.close(); }
+});
+
+async function historyWindows(check) {
+    const directory = await mkdtemp(join(tmpdir(), 'aum-history-windows-'));
+    const { LocalHistory } = require('../out/history');
+    const worker = resolve(__dirname, '../dist/history-worker.cjs');
+    const windows = [];
+    const open = (options = {}) => {
+        const history = new LocalHistory(worker, directory);
+        const app = fixture({ history, preferences: { retentionDays: 7 },
+            coding: { observationOptions: async () => ({}), status: async () => ({ managed: false, conflict: false }) },
+            cursor: { observationOptions: async () => ({}) }, ...options });
+        windows.push(app); return { app, history };
+    };
+    const other = new LocalHistory(worker, directory);
+    try { await check({ open, other, directory }); }
+    finally { for (const app of windows) await app.close(); await other.close(); await rm(directory, { recursive: true, force: true }); }
+}
+const retainedEvent = id => ({ id: id.repeat(24), adapter: 'codex', kind: 'tool', tool: 'synthetic-tool', timestamp: Date.now(), outcome: 'success' });
+
+for (const operation of ['Codex restore', 'Cursor restore', 'unmanaged hook removal']) test('history ownership is required before ' + operation + ', including retries and mutation failures', async () => historyWindows(async ({ open, other }) => {
+    const selected = operation === 'Cursor restore' ? 'cursor' : 'codex';
+    const removingHook = operation === 'unmanaged hook removal';
+    const action = removingHook ? 'hook-toggle' : selected === 'cursor' ? 'cursor-restore' : 'setup-restore';
+    let managed = !removingHook, installed = true, calls = 0, denyChange = false;
+    const options = { path: selected === 'cursor' ? '/synthetic/hooks.json' : '/synthetic/config.toml', files: true, fileNames: true, domains: true, disableAnalytics: true, disableFeedback: true };
+    const change = async () => {
+        calls++;
+        if (denyChange) throw failure('EPERM');
+        managed = false; installed = false;
+    };
+    const configuration = {
+        status: async () => ({ managed, configured: managed, conflict: false, hook: installed ? 'installed' : 'missing', options: managed ? options : undefined }),
+        observationOptions: async () => managed ? options : {}, restore: change, removeUnmanagedHook: change,
+    };
+    const workspaceState = new Map([['agent-usage-meter.collection.providers', [selected]]]);
+    const event = { ...retainedEvent('d'), adapter: selected, ...(removingHook ? {} : { kind: 'file', filePath: '/synthetic/project/source.ts' }) };
+    await other.configure(7, 5000); await other.save({ events: [event], spans: [] }); await other.close();
+    const { app } = open({ workspaceState, [selected === 'cursor' ? 'cursor' : 'coding']: configuration });
+    await app.run('setup');
+    if (selected === 'cursor') await app.act('setup-tab', { provider: selected });
+    const view = () => app.last()[selected === 'cursor' ? 'cursorSetup' : 'setup'];
+    const previous = JSON.stringify(view());
+    await other.configure(7, 5000);
+
+    await app.act(action);
+    assert.match(app.last().error, /another window/);
+    assert.equal(calls, 0, 'A refused writer cannot restore configuration or remove a hook.');
+    assert.equal(JSON.stringify(view()), previous, 'A refused action preserves the setup options and status.');
+    assert.deepEqual(Array.from(app.last().enabledProviders), [selected]);
+    assert.equal(app.last().events[0].filePath, event.filePath);
+    assert.equal(other.enabled, true, 'The other window keeps ownership.');
+    await other.close();
+
+    denyChange = true;
+    await app.act(action);
+    assert.ok(app.last().error); assert.equal(calls, 1);
+    assert.equal(JSON.stringify(view()), previous);
+    assert.deepEqual(Array.from(app.last().enabledProviders), [selected]);
+    assert.equal((await other.configure(7, 5000)).events[0].filePath, event.filePath, 'A failed configuration edit preserves history and releases the temporary writer.');
+    await other.close();
+
+    denyChange = false;
+    await app.act(action);
+    assert.equal(app.last().error, undefined); assert.equal(calls, 2);
+    assert.equal(view().managed, false); assert.equal(view().hook, 'missing');
+    assert.deepEqual(Array.from(app.last().enabledProviders), removingHook ? [selected] : []);
+    assert.deepEqual(Array.from(workspaceState.get('agent-usage-meter.collection.providers')), removingHook ? [selected] : []);
+    const saved = await other.configure(7, 5000);
+    assert.equal(saved.events.length, 1); assert.equal(saved.events[0].id, event.id);
+    assert.equal(saved.events[0].filePath, undefined, 'A successful retry persists target redaction and releases ownership.');
+}));
+
+test('Stop collection flushes history and releases its writer lock while the dashboard stays open', async () => historyWindows(async ({ open, other }) => {
+    const { app } = open();
+    await app.run('start'); assert.equal(app.last().running, true);
+    const event = retainedEvent('1'); app.receivers[0].store.add([event]);
+    await app.run('stop'); assert.equal(app.last().running, false);
+    const saved = await other.configure(7, 5000);
+    assert.equal(saved.events.length, 1); assert.equal(saved.events[0].id, event.id);
+    assert.equal(app.panelCount(), 1);
+}));
+
+test('opening a stopped dashboard restores history without keeping the writer lock', async () => historyWindows(async ({ open, other }) => {
+    const event = retainedEvent('2');
+    await other.configure(7, 5000); await other.save({ events: [event], spans: [] }); await other.close();
+    const { app } = open(); await app.run('settings');
+    assert.equal(app.last().events[0].id, event.id); assert.equal(app.last().running, false);
+    assert.equal((await other.configure(7, 5000)).events[0].id, event.id);
+}));
+
+test('resuming a stopped window reloads another window updates and does not resurrect cleared history', async () => historyWindows(async ({ open, other }) => {
+    const { app, history } = open(); await app.run('start');
+    app.receivers[0].store.add([retainedEvent('3')]); await app.run('stop');
+    await other.configure(7, 5000); await other.save({ events: [retainedEvent('4')], spans: [] }); await other.close();
+    await app.run('start'); assert.deepEqual(app.last().events.map(event => event.id), ['4'.repeat(24)]);
+    await app.run('stop');
+    assert.equal(history.enabled, false);
+    await other.configure(7, 5000); await other.save({ events: [], spans: [] }); await other.close();
+    await app.run('start'); assert.equal(app.last().events.length, 0); await app.run('stop');
+    assert.equal((await other.configure(7, 5000)).events.length, 0);
+}));
+
+test('an occupied history blocks collection until its owner stops, then retry restores the latest data', async () => historyWindows(async ({ open, other }) => {
+    await other.configure(7, 5000); await other.save({ events: [retainedEvent('5')], spans: [] });
+    const { app } = open(); await app.run('start');
+    assert.equal(app.last().running, false); assert.equal(app.receivers.length, 0); assert.match(app.last().error, /another window/);
+    await other.close(); await app.run('start');
+    assert.equal(app.last().running, true); assert.equal(app.last().events[0].id, '5'.repeat(24));
+    assert.equal(app.last().error, undefined); await app.run('stop');
+}));
+
+test('a normal extension shutdown releases its workspace history and reopening restores it', async () => historyWindows(async ({ open, other }) => {
+    const first = open(); await first.app.run('start'); first.app.receivers[0].store.add([retainedEvent('6')]);
+    await first.app.close();
+    const next = open(); await next.app.run('settings');
+    assert.equal(next.app.last().events[0].id, '6'.repeat(24)); assert.equal(next.app.last().error, undefined);
+    assert.equal((await other.configure(7, 5000)).events[0].id, '6'.repeat(24));
+}));
+
+test('clearing history in an idle window updates persisted history and releases the temporary writer', async () => historyWindows(async ({ open, other }) => {
+    const { app } = open(); await app.run('settings');
+    await other.configure(7, 5000); await other.save({ events: [retainedEvent('7')], spans: [] }); await other.close();
+    app.respond('Clear history'); await app.run('clear');
+    assert.equal(app.last().events.length, 0); assert.equal(app.last().notice, 'History cleared.');
+    assert.equal((await other.configure(7, 5000)).events.length, 0);
+}));
+
+test('the last provider stop releases history while stopping only one of several providers keeps ownership', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'aum-history-providers-'));
+    const { LocalHistory } = require('../out/history'); const worker = resolve(__dirname, '../dist/history-worker.cjs');
+    const history = new LocalHistory(worker, directory); const other = new LocalHistory(worker, directory);
+    const app = fixture({ history, preferences: { retentionDays: 7 }, assistant: true,
+        coding: { observationOptions: async () => ({}), status: async () => ({ managed: false, conflict: false }) }, cursor: { observationOptions: async () => ({}) } });
+    try {
+        await app.run('start'); await app.act('provider-toggle', { provider: 'copilot' });
+        assert.equal(app.last().assistantRunning, true);
+        await app.act('provider-toggle', { provider: 'codex' });
+        assert.equal(app.last().receiverRunning, false); assert.equal(app.last().assistantRunning, true);
+        await assert.rejects(other.configure(7, 5000), /another window/);
+        await app.act('provider-toggle', { provider: 'copilot' });
+        assert.equal(app.last().running, false); await other.configure(7, 5000);
+    } finally { await app.close(); await other.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('failed stop-time saves release ownership and retry only unsaved changes over the latest snapshot', async () => historyWindows(async ({ open, other, directory }) => {
+    const { app } = open(); await app.run('start');
+    app.receivers[0].store.add([retainedEvent('8')]); await app.run('stop'); await app.run('start');
+    app.receivers[1].store.add([retainedEvent('9')]);
+    const path = join(directory, 'history.sqlite'); const bytes = await readFile(path); await rm(path); await require('node:fs/promises').mkdir(path);
+    await app.run('stop'); assert.equal(app.last().running, false); assert.match(app.last().error, /Cannot read or write/);
+    await assert.rejects(readFile(join(directory, '.history.lock')), { code: 'ENOENT' });
+    await rm(path, { recursive: true }); await writeFile(path, bytes);
+    await other.configure(7, 5000); await other.save({ events: [retainedEvent('a')], spans: [] }); await other.close();
+    await app.run('start');
+    assert.deepEqual(new Set(app.last().events.map(event => event.id)), new Set(['9'.repeat(24), 'a'.repeat(24)]));
+    await app.run('stop');
+}));
+
+test('export from an idle dashboard uses the latest saved history and releases the temporary writer', async () => historyWindows(async ({ open, other }) => {
+    const path = '/synthetic/latest-history.json';
+    const { app } = open({ exportPath: path, response: 'Choose file' }); await app.run('settings');
+    await other.configure(7, 5000); await other.save({ events: [retainedEvent('b')], spans: [] }); await other.close();
+    await app.act('export', { format: 'json' });
+    assert.equal(app.last().error, undefined);
+    assert.equal(JSON.parse(app.files.get(path)).events[0].id, 'b'.repeat(24));
+    assert.equal((await other.configure(7, 5000)).events[0].id, 'b'.repeat(24));
+}));
+
+test('compact status mode persists and remembers the current popup metric without collecting', async () => {
+    const workspaceState = new Map(); const app = fixture({ workspaceState });
+    try {
+        await app.run('statusCost'); await app.run('statusNone');
+        assert.equal(app.status.text, '$(telescope) AUM');
+        assert.equal(workspaceState.get('agent-usage-meter.statusDisplay'), 'none');
+        assert.equal(workspaceState.get('agent-usage-meter.statusMetric'), 'cost');
+        assert.equal(app.panelCount(), 0); assert.equal(app.receivers.length, 0);
+    } finally { await app.close(); }
+    const restored = fixture({ workspaceState, preferences: { showStatusBarOnStartup: true } });
+    try {
+        await restored.run('statusNone');
+        assert.equal(restored.status.text, '$(telescope) AUM');
+        await restored.run('statusOpen');
+        assert.equal(restored.panelCount(), 1);
+        assert.ok(restored.executed.some(args => args[0] === 'workbench.action.showHover'));
+        assert.equal(restored.receivers.length, 0);
+        await restored.run('statusTokens');
+        assert.equal(workspaceState.get('agent-usage-meter.statusDisplay'), 'tokens');
+    } finally { await restored.close(); }
+});
+
+for (const mode of ['none', 'tokens', 'cost']) test('status ' + mode + ' survives activation with restored history and no new selection', async () => historyWindows(async ({ open }) => {
+    const workspaceState = new Map(); const preferences = { retentionDays: 7, showStatusBarOnStartup: true };
+    const first = open({ workspaceState, preferences }).app;
+    await first.run('start');
+    first.receivers[0].store.add([{ id: 'c'.repeat(24), adapter: 'codex', kind: 'model', timestamp: Date.now(), outcome: 'success', inputTokens: 100, outputTokens: 20 }]);
+    if (mode !== 'cost') await first.run('statusCost');
+    await first.run({ none: 'statusNone', tokens: 'statusTokens', cost: 'statusCost' }[mode]); await first.close();
+    const restored = open({ workspaceState, preferences }).app;
+    assert.equal(restored.panelCount(), 0); assert.equal(restored.receivers.length, 0);
+    await restored.run('statusOpen');
+    assert.equal(workspaceState.get('agent-usage-meter.statusDisplay'), mode);
+    if (mode === 'none') assert.equal(restored.status.text, '$(telescope) AUM');
+    else assert.match(restored.status.text, mode === 'tokens' ? /120 tokens$/ : /Cost unavailable$/);
+    assert.match(restored.status.tooltip.value, mode === 'tokens' ? /Measured tokens/ : /Estimated cost/);
+    assert.equal(restored.receivers.length, 0);
+}));

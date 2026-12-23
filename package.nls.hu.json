@@ -34,5 +34,6 @@
   "workspaceTrust.description": "A kódolási ügynökök konfigurálásához és a helyi tevékenység gyűjtéséhez jelölje megbízhatónak ezt a munkaterületet.",
   "setting.tableRowLimit": "A tevékenységtáblázatokban megjelenő sorok maximális száma. Nem módosítja a megőrzést, az összesítéseket vagy az exportokat.",
   "setting.cursorPort": "Cursor fogadóport",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Az Agent Usage Meter megjelenítése a szerkesztőablak megnyitásakor, az irányítópult megnyitása és az adatgyűjtés indítása nélkül."
 }

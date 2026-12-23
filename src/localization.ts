@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { object } from './model';
-const supported = ['en', 'it', 'el', 'cs', 'hu', 'es', 'fr', 'de', 'pt-br', 'pl', 'sv', 'nb', 'da', 'ja', 'ko', 'zh-cn'];
+const supported = ['en', 'it', 'el', 'cs', 'hu', 'es', 'fr', 'de', 'pt-br', 'pl', 'sv', 'nb', 'da', 'ja', 'ko', 'zh-cn', 'th', 'ms', 'id'];
 export function localeFor(selected: string, editor: string): string {
     const value = (selected === 'system' ? editor : selected).toLowerCase();
     if (value.startsWith('pt')) return 'pt-br';

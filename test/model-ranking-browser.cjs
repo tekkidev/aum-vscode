@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
+const { tmpdir } = require('node:os');
 exports.testModelRanking = async ({ browser, html, origin }) => {
     const events = [
         { id: 'complete', adapter: 'codex', kind: 'model', model: 'example-code-model', timestamp: Date.now(), outcome: 'success', inputTokens: 100, outputTokens: 20, cachedTokens: 50, session: '1'.repeat(24) },
@@ -29,6 +30,12 @@ exports.testModelRanking = async ({ browser, html, origin }) => {
         await page.goto(origin + '/model-ranking');
         await page.locator('#model-ranking li').first().waitFor();
         const items = page.locator('#model-ranking li');
+        assert.equal(await page.locator('#ranking-detail').isVisible(), false, 'Populated ranking bars have no repeated caption.');
+        await page.locator('[aria-controls=model-help]').click();
+        await page.locator('#model-help').waitFor({ state: 'visible' });
+        assert.equal(await page.locator('#model-help > br').count(), 2, 'Bar guidance forms a second tooltip paragraph.');
+        assert.match(await page.locator('#model-help > span').innerText(), /^Bars compare the top models matching your filters\./);
+        await page.keyboard.press('Escape');
         assert.equal(await items.count(), 5, 'Provider/model pairs remain distinct.');
         assert.match(await items.first().innerText(), /Claude Code · example-code-model\s+250/);
         assert.equal(await items.first().locator('.ranking-track > span').evaluate(node => node.style.width), '100%');
@@ -51,6 +58,7 @@ exports.testModelRanking = async ({ browser, html, origin }) => {
         await page.locator('#query').fill('zero-model'); assert.equal(await items.count(), 1);
         await page.locator('#query-clear').click();
         await page.locator('[data-outcome=error]').click(); assert.equal(await items.count(), 0);
+        assert.equal(await page.locator('#ranking-detail').innerText(), 'No measured responses');
         await page.locator('[data-outcome=all]').click();
         await page.evaluate(() => { window.syntheticState.events = Array.from({ length: 15 }, (_, i) => ({ id: 'synthetic-' + i, kind: 'model', adapter: 'codex', model: 'model-' + i, timestamp: Date.now(), inputTokens: i, outputTokens: i })); window.postMessage(window.syntheticState, location.origin); });
         await page.waitForFunction(() => document.querySelectorAll('#model-ranking li').length === 10);
@@ -65,6 +73,14 @@ exports.testModelRanking = async ({ browser, html, origin }) => {
                     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), locale + '/' + theme + ' fits at ' + width);
                 }
             }
+        }
+        for (const theme of ['dark', 'light']) {
+            await page.evaluate(theme => { window.syntheticState = { ...window.syntheticState, messages: {}, locale: 'en', preferences: { ...window.syntheticState.preferences, theme } }; window.postMessage(window.syntheticState, location.origin); }, theme);
+            await page.setViewportSize({ width: 1200, height: 1000 });
+            await page.locator('[aria-controls=model-help]').click();
+            await page.locator('#model-help').waitFor({ state: 'visible' });
+            await page.locator('#model-help').screenshot({ path: join(tmpdir(), 'aum-next-model-help-' + theme + '.png') });
+            await page.keyboard.press('Escape');
         }
         assert.deepEqual(errors, []); assert.deepEqual(external, []);
     } finally { await page.close(); }

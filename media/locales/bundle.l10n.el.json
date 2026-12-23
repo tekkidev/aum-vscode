@@ -436,7 +436,10 @@
   "Show {0} in status bar": "Εμφάνιση {0} στη γραμμή κατάστασης",
   "Counts of tool calls, requests and other observations.": "Πλήθος κλήσεων εργαλείων, αιτημάτων και άλλων παρατηρήσεων.",
   "Responses with cost": "Αποκρίσεις με κόστος",
-    "Model ranking metric": "Μέτρηση κατάταξης μοντέλων",
-    "Responses": "Απαντήσεις",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Κορυφαία μοντέλα στα τρέχοντα φίλτρα. Οι ελλείπουσες μετρήσεις tokens παραμένουν άγνωστες."
+  "Model ranking metric": "Μέτρηση κατάταξης μοντέλων",
+  "Responses": "Απαντήσεις",
+  "Show Agent Usage Meter icon in the status bar on startup": "Εμφάνιση του εικονιδίου Agent Usage Meter στη γραμμή κατάστασης κατά την εκκίνηση",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "Οι μπάρες συγκρίνουν τα κορυφαία μοντέλα που αντιστοιχούν στα φίλτρα σας. Η μεγαλύτερη τιμή γεμίζει ολόκληρη την μπάρα της.",
+  "None": "Καμία",
+  "Hide measurements in status bar": "Απόκρυψη μετρήσεων στη γραμμή κατάστασης"
 }

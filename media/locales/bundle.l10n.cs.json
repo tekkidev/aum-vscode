@@ -436,7 +436,10 @@
   "Show {0} in status bar": "Zobrazit {0} ve stavovém řádku",
   "Counts of tool calls, requests and other observations.": "Počty volání nástrojů, požadavků a dalších pozorování.",
   "Responses with cost": "Odpovědi s náklady",
-    "Model ranking metric": "Metrika pořadí modelů",
-    "Responses": "Odpovědi",
-    "Top models in the current filters. Missing token measurements stay unknown.": "Nejčastější modely v aktuálních filtrech. Chybějící měření tokenů zůstávají neznámá."
+  "Model ranking metric": "Metrika pořadí modelů",
+  "Responses": "Odpovědi",
+  "Show Agent Usage Meter icon in the status bar on startup": "Zobrazit ikonu Agent Usage Meter ve stavovém řádku při spuštění",
+  "Bars compare the top models matching your filters. The largest value fills its bar.": "Pruhy porovnávají nejpoužívanější modely odpovídající filtrům. Nejvyšší hodnota vyplní celý pruh.",
+  "None": "Žádné",
+  "Hide measurements in status bar": "Skrýt měření ve stavovém řádku"
 }

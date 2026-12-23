@@ -6,10 +6,11 @@ import { icon } from './icons';
 import { ActivityEvent } from './model';
 import { Provider, providerIds, providerName } from './providers';
 type Translate = (source: string, ...args: (string | number)[]) => string;
-export type StatusDisplay = 'tokens' | 'cost';
+export type StatusMetric = 'tokens' | 'cost';
+export type StatusDisplay = StatusMetric | 'none';
 export type StatusSources = Partial<Record<Provider, { running: boolean; endpoint?: string }>>;
 export type StatusTheme = 'light' | 'dark' | 'highContrast' | 'highContrastLight';
-export const statusCommands = { tokens: 'agent-usage-meter.statusTokens', cost: 'agent-usage-meter.statusCost' } as const;
+export const statusCommands = { tokens: 'agent-usage-meter.statusTokens', cost: 'agent-usage-meter.statusCost', none: 'agent-usage-meter.statusNone' } as const;
 const palettes = {
     dark: { background: '#252a30', selected: '#1d5f8e', selectedForeground: '#f5f9ff', foreground: '#e0e5eb', muted: '#b0bbc5', border: '#54738a', track: '#46505a', blue: '#459ad2', orange: '#f4a35b', purple: '#bc9ce2', green: '#83cc98' },
     light: { background: '#ffffff', selected: '#1b5a87', selectedForeground: '#ffffff', foreground: '#25313d', muted: '#596774', border: '#9db1c1', track: '#dde4e9', blue: '#236da2', orange: '#b85216', purple: '#7750a2', green: '#287a43' },
@@ -35,8 +36,8 @@ function wrap(value: string, width: number, size = 12): string[] {
 }
 /** The editor status is independent of transient dashboard filters. */
 export function statusSummary(events: readonly ActivityEvent[], running: boolean, t: Translate, locale: string,
-    options: { display?: StatusDisplay; theme?: StatusTheme; sources?: StatusSources } = {}) {
-    const display = options.display ?? 'tokens'; const palette = palettes[options.theme ?? 'dark'];
+    options: { display?: StatusDisplay; metric?: StatusMetric; theme?: StatusTheme; sources?: StatusSources } = {}) {
+    const display = options.display ?? 'tokens'; const metric = display === 'none' ? options.metric ?? 'tokens' : display; const palette = palettes[options.theme ?? 'dark'];
     const summary = usageSummary(events);
     const models = events.filter(event => providerIds.some(provider => provider === event.adapter) && event.kind === 'model');
     const costs = models.filter(event => event.costUsdMicros !== undefined);
@@ -45,9 +46,9 @@ export function statusSummary(events: readonly ActivityEvent[], running: boolean
     const compact = (value: number) => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
     const money = (value: number | undefined) => value === undefined ? '—' : new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(value / 1000000);
     const latency = (value: number | undefined) => value === undefined ? '—' : value >= 1000 ? (value / 1000).toLocaleString(locale, { maximumFractionDigits: 2 }) + ' s' : value.toLocaleString(locale, { maximumFractionDigits: 2 }) + ' ms';
-    const reading = display === 'cost' ? totalCost === undefined ? t('Cost unavailable') : '≈ ' + money(totalCost)
+    const reading = metric === 'cost' ? totalCost === undefined ? t('Cost unavailable') : '≈ ' + money(totalCost)
         : summary.tokens === undefined ? t('{0} calls', compact(summary.calls)) : t('{0} tokens', compact(summary.tokens));
-    const text = '$(telescope) AUM' + (events.length || display === 'cost' ? ' · ' + reading : '');
+    const text = '$(telescope) AUM' + (display !== 'none' && (events.length || metric === 'cost') ? ' · ' + reading : '');
     const providers = providerIds.flatMap(provider => {
         const selected = events.filter(event => event.adapter === provider), source = options.sources?.[provider];
         if (!selected.length && !source?.running) return [];
@@ -77,9 +78,9 @@ export function statusSummary(events: readonly ActivityEvent[], running: boolean
         description.push(providerName(provider.provider));
         const metrics: { label: string; value: string; compactValue?: string; icon: Parameters<typeof icon>[0]; color: string }[] = [
             { label: t('Tool calls'), value: number(provider.usage.calls), icon: 'terminal', color: palette.blue },
-            display === 'cost' ? { label: t('Estimated cost'), value: money(provider.cost), compactValue: provider.cost === undefined ? undefined : new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 3 }).format(provider.cost / 1000000), icon: 'activity', color: palette.orange }
+            metric === 'cost' ? { label: t('Estimated cost'), value: money(provider.cost), compactValue: provider.cost === undefined ? undefined : new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 3 }).format(provider.cost / 1000000), icon: 'activity', color: palette.orange }
                 : { label: t('Measured tokens'), value: provider.usage.tokens === undefined ? '—' : number(provider.usage.tokens), compactValue: provider.usage.tokens === undefined ? undefined : compact(provider.usage.tokens), icon: 'cpu', color: palette.orange },
-            { label: t(display === 'cost' ? 'Responses with cost' : 'Measured responses'), value: number(display === 'cost' ? provider.costResponses : provider.usage.responses) + ' / ' + number(provider.responses), icon: 'collection', color: palette.blue },
+            { label: t(metric === 'cost' ? 'Responses with cost' : 'Measured responses'), value: number(metric === 'cost' ? provider.costResponses : provider.usage.responses) + ' / ' + number(provider.responses), icon: 'collection', color: palette.blue },
             { label: t('Mean tool latency'), value: latency(provider.usage.latency), icon: 'stopwatch', color: palette.purple },
         ];
         for (const [i, metric] of metrics.entries()) {
@@ -134,10 +135,17 @@ export function statusSummary(events: readonly ActivityEvent[], running: boolean
     pieces.push(svgText(t('Activity across all sources'), 16, scopeY, `font-size="12" fill="${palette.muted}"`), '</g></svg>');
     description.push(t('Counts of tool calls, requests and other observations.'), t('Activity across all sources'));
     const svg = pieces.join(''); const alternative = description.join('. ');
-    const choices = (['tokens', 'cost'] as const).map(mode => {
-        const selected = mode === display; const label = t(mode === 'tokens' ? 'Tokens' : 'Cost'); const buttonWidth = (width - 8) / 2;
-        const button = `<svg xmlns="http://www.w3.org/2000/svg" width="${buttonWidth}" height="34" viewBox="0 0 ${buttonWidth} 34"><rect x="1" y="1" width="${buttonWidth - 2}" height="32" rx="16" fill="${selected ? palette.selected : palette.background}" stroke="${selected ? palette.selected : palette.border}"/><circle cx="18" cy="17" r="5" fill="${selected ? palette.selectedForeground : 'none'}" stroke="${selected ? palette.selectedForeground : palette.muted}"/>${svgText(label, buttonWidth / 2 + 5, 22, `text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="${selected ? palette.selectedForeground : palette.foreground}"`)}</svg>`;
-        return '[' + image(button, t('Show {0} in status bar', label)) + '](command:' + statusCommands[mode] + ')';
+    const controlsWidth = Math.min(width, 640);
+    const noneWidth = Math.max(72, Math.min(controlsWidth * .3, textWidth(t('None')) + 48));
+    const choices = (['none', 'tokens', 'cost'] as const).map(mode => {
+        const selected = mode === display; const label = t(mode === 'tokens' ? 'Tokens' : mode === 'cost' ? 'Cost' : 'None');
+        const buttonWidth = mode === 'none' ? noneWidth : (controlsWidth - 16 - noneWidth) / 2;
+        const imageWidth = buttonWidth + (mode === 'cost' ? 0 : 8);
+        const fill = selected ? mode === 'none' ? palette.track : palette.selected : palette.background;
+        const stroke = selected ? mode === 'none' ? palette.muted : palette.selected : palette.border;
+        const foreground = selected ? mode === 'none' ? palette.foreground : palette.selectedForeground : palette.foreground;
+        const button = `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="34" viewBox="0 0 ${imageWidth} 34"><rect x="1" y="1" width="${buttonWidth - 2}" height="32" rx="16" fill="${fill}" stroke="${stroke}"/><circle cx="18" cy="17" r="5" fill="${selected ? foreground : 'none'}" stroke="${selected ? foreground : palette.muted}"/>${svgText(label, buttonWidth / 2 + 7, 22, `text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="${foreground}"`)}</svg>`;
+        return '[' + image(button, mode === 'none' ? t('Hide measurements in status bar') : t('Show {0} in status bar', label)) + '](command:' + statusCommands[mode] + ')';
     });
-    return { text, tooltip: image(svg, alternative) + '\n\n' + choices.join(' '), description: alternative, svg };
+    return { text, tooltip: image(svg, alternative) + '\n\n' + choices.join(''), description: alternative, svg };
 }

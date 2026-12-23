@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Pro konfiguraci kódovacích agentů a shromažďování místní aktivity důvěřujte tomuto pracovnímu prostoru.",
   "setting.tableRowLimit": "Maximální počet řádků v tabulkách aktivity. Nemění uchovávání, souhrny ani exporty.",
   "setting.cursorPort": "Port přijímače Cursor",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Zobrazí Agent Usage Meter při otevření okna editoru, aniž by otevřel přehled nebo spustil sběr."
 }

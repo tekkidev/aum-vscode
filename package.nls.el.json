@@ -34,5 +34,6 @@
   "workspaceTrust.description": "Ορίστε αυτόν τον χώρο εργασίας ως αξιόπιστο για να ρυθμίσετε πράκτορες προγραμματισμού και να συλλέξετε τοπική δραστηριότητα.",
   "setting.tableRowLimit": "Μέγιστος αριθμός γραμμών στους πίνακες δραστηριότητας. Δεν αλλάζει τη διατήρηση, τα σύνολα ή τις εξαγωγές.",
   "setting.cursorPort": "Θύρα δέκτη Cursor",
-  "defaultSource.option.4": "Cursor"
+  "defaultSource.option.4": "Cursor",
+  "setting.showStatusBarOnStartup": "Εμφάνιση του Agent Usage Meter όταν ανοίγει το παράθυρο του επεξεργαστή, χωρίς άνοιγμα του πίνακα ή έναρξη συλλογής."
 }
